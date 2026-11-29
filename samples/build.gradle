@@ -40,7 +40,7 @@ dependencies {
     testImplementation(project(":lib"))
     testImplementation(project(":pki"))
     testImplementation 'org.egothor:conflux:1.1.5'
-    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.86")
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
     testImplementation 'org.junit.jupiter:junit-jupiter'
 

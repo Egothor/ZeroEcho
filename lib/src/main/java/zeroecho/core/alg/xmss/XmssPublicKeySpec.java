@@ -45,7 +45,7 @@ import zeroecho.core.spec.AlgorithmKeySpec;
  * format.
  *
  * <p>
- * XMSS public keys are stateless and can be freely shared. The BCPQC provider
+ * XMSS public keys are stateless and can be freely shared. The BC provider
  * encodes them as standard X.509 DER, compatible with
  * {@link java.security.KeyFactory#generatePublic(java.security.spec.KeySpec)}.
  * </p>

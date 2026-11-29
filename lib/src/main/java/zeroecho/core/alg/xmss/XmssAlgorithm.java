@@ -46,7 +46,7 @@ import java.util.List;
 import zeroecho.core.ParameterSetDescriptor;
 import zeroecho.core.SecurityLevel;
 
-import org.bouncycastle.pqc.jcajce.spec.XMSSParameterSpec;
+import org.bouncycastle.jcajce.spec.XMSSParameterSpec;
 
 import zeroecho.core.AlgorithmFamily;
 import zeroecho.core.KeyUsage;
@@ -101,7 +101,7 @@ public final class XmssAlgorithm extends AbstractCryptoAlgorithm {
     private static final String TEXT_XMSS = "XMSS";
 
 
-    private static final String PROVIDER = "BCPQC";
+    private static final String PROVIDER = "BC";
 
     private static final List<ParameterSetDescriptor<? extends zeroecho.core.spec.AlgorithmKeySpec>> PARAMETER_SETS =
             ParameterSetDescriptor.snapshot(createParameterSets());

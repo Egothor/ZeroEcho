@@ -125,7 +125,7 @@ public final class XmssTest {
         assertArrayEquals(keys.getPrivate().getEncoded(), imported.getEncoded());
         byte[] message = "stateful verification remains available".getBytes(StandardCharsets.UTF_8);
         // Independent provider signing creates a test fixture, never a ZeroEcho signing context.
-        Signature provider = Signature.getInstance("XMSS", "BCPQC");
+        Signature provider = Signature.getInstance("XMSS", "BC");
         provider.initSign(imported);
         provider.update(message);
         byte[] signature = provider.sign();

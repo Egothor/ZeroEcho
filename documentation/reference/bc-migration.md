@@ -2,7 +2,9 @@
 
 ZeroEcho upgraded its bundled BouncyCastle provider from 1.84 to 1.86. This
 page documents the breaking changes introduced by that upgrade and the action
-required from operators and developers.
+required from operators and developers at the time. For current Classic
+McEliece support and keyring migration, see the
+[cryptography guide](../developer/cryptography.md#supported-algorithm-families).
 
 Review the SPHINCS+ compatibility rules below before loading old specifications
 or keys. Unsupported parameter sets are not silently substituted.

@@ -8,7 +8,7 @@ SPA, and a command-line client for local and remote operations.
 
 | Module | Responsibility |
 |---|---|
-| `lib` | Cryptographic algorithms and parameter discovery, PKIX facades and consumer SDK. BouncyCastle 1.86 is confined here. |
+| `lib` | Cryptographic algorithms and parameter discovery, PKIX facades and consumer SDK. BouncyCastle 1.87 is confined here. |
 | `ext` | Optional integrations over library contracts. |
 | `pki` | CA lifecycle, profiles, issuance, revocation, publication, scheduling, durable signing and filesystem persistence. |
 | `pki-server` | HTTPS administration and enrollment protocols, authentication, authorization, approvals, metrics and server lifecycle. |

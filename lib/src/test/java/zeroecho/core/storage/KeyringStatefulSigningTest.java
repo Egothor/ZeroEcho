@@ -151,23 +151,25 @@ class KeyringStatefulSigningTest {
     void providerAdvancedLmsStateRetainsConsumptionOnImport() throws Exception {
         java.security.KeyPair pair = new ZeroEchoSession().keyBuilders().asymmetric()
                 .generateKeyPair("LMS", zeroecho.core.alg.lms.LmsKeyGenSpec.DEFAULT);
-        org.bouncycastle.pqc.jcajce.interfaces.LMSPrivateKey parent =
-                (org.bouncycastle.pqc.jcajce.interfaces.LMSPrivateKey) pair.getPrivate();
+        org.bouncycastle.jcajce.interfaces.LMSPrivateKey parent =
+                (org.bouncycastle.jcajce.interfaces.LMSPrivateKey) pair.getPrivate();
         for (int i = 0; i < 31; i++) {
             parent.extractKeyShard(1);
             byte[] encoded = parent.getEncoded();
-            org.bouncycastle.pqc.jcajce.interfaces.LMSPrivateKey imported =
-                    (org.bouncycastle.pqc.jcajce.interfaces.LMSPrivateKey) java.security.KeyFactory.getInstance("LMS", "BCPQC")
+            org.bouncycastle.jcajce.interfaces.LMSPrivateKey imported =
+                    (org.bouncycastle.jcajce.interfaces.LMSPrivateKey) java.security.KeyFactory.getInstance("LMS", "BC")
                             .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(encoded));
             assertEquals(31 - i, imported.getUsagesRemaining());
             assertTrue(java.util.Arrays.equals(encoded, imported.getEncoded()), "Canonical encoding after reservation " + (i + 1));
         }
-        parent.extractKeyShard(1);
+        assertEquals(1, parent.getUsagesRemaining());
+        Signature signer = Signature.getInstance("LMS", "BC");
+        signer.initSign(parent);
+        signer.update(MESSAGE);
+        byte[] finalSignature = signer.sign();
+        assertEquals(31, leaf("LMS", finalSignature));
+        verify("LMS", pair.getPublic(), finalSignature);
         assertEquals(0, parent.getUsagesRemaining());
-        // BC 1.86 cannot re-import the exhausted single-tree HSS container.
-        // The durable protocol must retire this entry, not relax canonical validation.
-        assertThrows(java.security.spec.InvalidKeySpecException.class, () -> java.security.KeyFactory.getInstance("LMS", "BCPQC")
-                .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(parent.getEncoded())));
     }
 
     /**
@@ -276,7 +278,7 @@ class KeyringStatefulSigningTest {
      * @throws Exception if verification cannot execute or the signature is invalid
      */
     static void verify(String algorithm, PublicKey publicKey, byte[] signature) throws Exception {
-        Signature verifier = Signature.getInstance(algorithm, "BCPQC");
+        Signature verifier = Signature.getInstance(algorithm, "BC");
         verifier.initVerify(publicKey);
         verifier.update(MESSAGE);
         assertTrue(verifier.verify(signature));

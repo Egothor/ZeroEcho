@@ -54,8 +54,6 @@ import zeroecho.core.alg.aes.AesKeyImportSpec;
 import zeroecho.core.alg.bike.BikePrivateKeySpec;
 import zeroecho.core.alg.bike.BikePublicKeySpec;
 import zeroecho.core.alg.chacha.ChaChaKeyImportSpec;
-import zeroecho.core.alg.cmce.CmcePrivateKeySpec;
-import zeroecho.core.alg.cmce.CmcePublicKeySpec;
 import zeroecho.core.alg.dh.DhPrivateKeySpec;
 import zeroecho.core.alg.dh.DhPublicKeySpec;
 import zeroecho.core.alg.ecdsa.EcdsaPrivateKeySpec;
@@ -442,8 +440,6 @@ final class KeyringImportRegistry {
                 Map.entry(ChaChaKeyImportSpec.class, ChaChaKeyImportSpec::fromRaw),
                 Map.entry(BikePublicKeySpec.class, BikePublicKeySpec::new),
                 Map.entry(BikePrivateKeySpec.class, BikePrivateKeySpec::new),
-                Map.entry(CmcePublicKeySpec.class, CmcePublicKeySpec::new),
-                Map.entry(CmcePrivateKeySpec.class, CmcePrivateKeySpec::new),
                 Map.entry(DhPublicKeySpec.class, DhPublicKeySpec::new),
                 Map.entry(DhPrivateKeySpec.class, DhPrivateKeySpec::new),
                 Map.entry(EcdsaPublicKeySpec.class, EcdsaPublicKeySpec::new),
@@ -489,7 +485,6 @@ final class KeyringImportRegistry {
     private static Map<Tuple, PersistentMapping> createMappings() {
         Map<Tuple, PersistentMapping> mappings = new LinkedHashMap<>();
         addAsymmetric(mappings, "BIKE", BikePublicKeySpec.class, BikePrivateKeySpec.class);
-        addAsymmetric(mappings, "CMCE", CmcePublicKeySpec.class, CmcePrivateKeySpec.class);
         addAsymmetric(mappings, "DH", DhPublicKeySpec.class, DhPrivateKeySpec.class);
         addAsymmetric(mappings, "ECDSA", EcdsaPublicKeySpec.class, EcdsaPrivateKeySpec.class);
         addAsymmetric(mappings, "Ed25519", Ed25519PublicKeySpec.class, Ed25519PrivateKeySpec.class);

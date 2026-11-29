@@ -715,9 +715,11 @@ public final class KeyringStore implements AutoCloseable, Destroyable { // NOPMD
     }
 
     /**
-     * Reserves one durable leaf and signs with its extracted single-use shard.
+     * Reserves one durable leaf before signing.
      *
-     * <p>The store and authority serialize the whole operation, including content I/O.
+     * <p>Signs with a single-use shard, or with the final leaf of the in-memory
+     * parent after its persisted private entry has been retired.
+     * The store and authority serialize the whole operation, including content I/O.
      * Cancellation or failure after reservation consumes the reserved leaf; uncertain
      * persistence requires recovery and is never silently retried.
      *
@@ -764,21 +766,24 @@ public final class KeyringStore implements AutoCloseable, Destroyable { // NOPMD
                 int length = StatefulKeySupport.signatureLength(CryptoAlgorithms.require(privateEntry.algorithm()), publicEntry.key());
                 long next = Math.addExact(current.next(), 1);
                 authority.save(new State(current.binding(), next, current.capacity(), false, current.digest()), macKey);
-                shard = StatefulKeySupport.reserve(privateEntry.key());
-                if (StatefulKeySupport.remaining(shard) != 1
-                        || StatefulKeySupport.remaining(privateEntry.key()) != current.capacity() - next
-                        || StatefulKeySupport.index(privateEntry.key(), current.capacity()) != next) {
-                    throw LocalStatefulSigningAuthority.recovery();
-                }
                 if (next == current.capacity()) {
+                    // BC 1.87 cannot extract the last LMS shard. Durable retirement lets
+                    // the validated parent spend its sole remaining leaf directly.
                     advancedDigest = terminalStatefulDigest();
                     removeExhaustedPrivate(alias);
                 } else {
-                    advancedDigest = statefulDigest(privateEntry.key());
-                    putPrivate(alias, privateEntry.algorithm(), privateEntry.key());
+                    shard = StatefulKeySupport.reserve(parent);
+                    if (StatefulKeySupport.remaining(shard) != 1
+                            || StatefulKeySupport.remaining(parent) != current.capacity() - next
+                            || StatefulKeySupport.index(parent, current.capacity()) != next) {
+                        throw LocalStatefulSigningAuthority.recovery();
+                    }
+                    advancedDigest = statefulDigest(parent);
+                    putPrivate(alias, privateEntry.algorithm(), parent);
                 }
                 authority.save(new State(current.binding(), next, current.capacity(), true, advancedDigest), macKey);
-                return StatefulKeySupport.sign(shard, content, cancellation, maximumMessageBytes, length);
+                return StatefulKeySupport.sign(shard == null ? parent : shard, content, cancellation,
+                        maximumMessageBytes, length);
             }
         } finally {
             wipe(macKey);

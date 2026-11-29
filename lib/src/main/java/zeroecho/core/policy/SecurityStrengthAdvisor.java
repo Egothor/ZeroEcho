@@ -64,7 +64,7 @@ import javax.crypto.SecretKey;
  * attempts to parse the underlying SHA variant from {@code key.getAlgorithm()}
  * (for example, HmacSHA256 -> 256 output bits). If unknown or opaque, caps at a
  * conservative 256.</li>
- * <li><b>Post-quantum KEMs (ML-KEM/Kyber, FrodoKEM, Saber, BIKE, HQC, CMCE,
+ * <li><b>Post-quantum KEMs (ML-KEM/Kyber, FrodoKEM, Saber, BIKE, HQC,
  * NTRU families):</b> tries to extract parameters either from numeric hints in
  * {@code key.getAlgorithm()} (for example, 512, 768, 1024 for ML-KEM;
  * 640/976/1344 for FrodoKEM) or from NIST security levels labeled as L1/L3/L5.
@@ -163,7 +163,6 @@ public final class SecurityStrengthAdvisor { // NOPMD
             case "HQC" -> mapByNistLevel(key, 128, 192, 256);
             case "FRODO" -> frodoStrength(key);
             case "SABER" -> saberStrength(key);
-            case "CMCE" -> mcelieceStrength(key);
             case "NTRU" -> ntruStrength(key);
             case "SNTRUPRIME" -> sntruPrimeStrength(key);
             case "NTRULPRIME" -> ntruLPrimeStrength(key);
@@ -291,15 +290,6 @@ public final class SecurityStrengthAdvisor { // NOPMD
         if (lower.contains("saber")) {
             return 192; // plain "Saber"
         }
-        int byLevel = mapByNistLevel(key, 128, 192, 256);
-        if (byLevel != 0) {
-            return byLevel;
-        }
-        return 128;
-    }
-
-    private static int mcelieceStrength(Key key) {
-        // Classic McEliece parameter sets target L1/L3/L5; default 128 without detail.
         int byLevel = mapByNistLevel(key, 128, 192, 256);
         if (byLevel != 0) {
             return byLevel;

@@ -65,7 +65,7 @@ class StatefulKeyGenerationFailureTest {
             AlgorithmKeySpec spec = algorithm.equals("LMS") ? LmsKeyGenSpec.DEFAULT : XmssKeyGenSpec.DEFAULT;
             NoSuchProviderException expected = new NoSuchProviderException("controlled missing provider");
             try (MockedStatic<KeyPairGenerator> factory = Mockito.mockStatic(KeyPairGenerator.class)) {
-                factory.when(() -> KeyPairGenerator.getInstance(algorithm, "BCPQC")).thenThrow(expected);
+                factory.when(() -> KeyPairGenerator.getInstance(algorithm, "BC")).thenThrow(expected);
                 assertSame(expected, assertThrows(NoSuchProviderException.class,
                         () -> session.keyBuilders().asymmetric().generateKeyPair(algorithm, spec)));
             }

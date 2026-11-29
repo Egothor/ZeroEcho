@@ -81,8 +81,8 @@ class KeyringImportRegistryTest {
     void persistentImporterMatrixIsClosedUniqueAndExecutable() throws Exception {
         start("persistentImporterMatrixIsClosedUniqueAndExecutable");
         List<KeyringImportRegistry.PersistentMapping> mappings = KeyringImportRegistry.mappings();
-        assertEquals(22, count(mappings, KeyringStore.Kind.PUBLIC_KEY));
-        assertEquals(22, count(mappings, KeyringStore.Kind.PRIVATE_KEY));
+        assertEquals(21, count(mappings, KeyringStore.Kind.PUBLIC_KEY));
+        assertEquals(21, count(mappings, KeyringStore.Kind.PRIVATE_KEY));
         assertEquals(6, count(mappings, KeyringStore.Kind.SECRET_KEY));
         assertEquals(mappings.size(), mappings.stream().distinct().count());
 
@@ -99,6 +99,15 @@ class KeyringImportRegistryTest {
                         .code());
         System.out.println("...mapping-count=" + mappings.size());
         ok();
+    }
+
+    @Test
+    void rejectsRetiredClassicMcElieceMapping() {
+        assertEquals(KeyringException.Code.KEYRING_IMPORT_MAPPING_INVALID,
+                assertThrows(KeyringException.class,
+                        () -> KeyringImportRegistry.validateMapping("CMCE", KeyringStore.Kind.PUBLIC_KEY,
+                                KeyringStore.Encoding.X509, KeyringImportRegistry.HmacVariant.NONE))
+                        .code());
     }
 
     /**

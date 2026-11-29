@@ -44,8 +44,8 @@ import java.util.Arrays;
 
 import javax.security.auth.DestroyFailedException;
 
-import org.bouncycastle.pqc.jcajce.interfaces.LMSPrivateKey;
-import org.bouncycastle.pqc.jcajce.interfaces.XMSSPrivateKey;
+import org.bouncycastle.jcajce.interfaces.LMSPrivateKey;
+import org.bouncycastle.jcajce.interfaces.XMSSPrivateKey;
 
 import zeroecho.core.CryptoAlgorithm;
 import zeroecho.core.alg.lms.LmsAlgorithm;
@@ -172,21 +172,24 @@ final class StatefulKeySupport {
     }
 
     /**
-     * Consumes a reserved one-use shard to sign bounded repeatable content.
+     * Consumes the remaining leaf of a reserved key to sign bounded repeatable content.
      *
-     * @param shard owned LMS or XMSS single-use shard
+     * @param key owned LMS or XMSS key with one remaining use
      * @param content borrowed content; each opened stream is closed
      * @param cancellation signal checked before reads and signing
      * @param maximumMessageBytes maximum permitted content length, in bytes
      * @param expectedLength required signature length, in bytes
-     * @return newly allocated signature after verifying shard exhaustion and encoded size
+     * @return newly allocated signature after verifying key exhaustion and encoded size
      * @throws IOException if content reads, progress, cancellation, or the input-size limit fail
      * @throws GeneralSecurityException if signing or a postcondition fails
      */
-    /* default */ static byte[] sign(PrivateKey shard, RepeatableContent content, CancellationSignal cancellation,
+    /* default */ static byte[] sign(PrivateKey key, RepeatableContent content, CancellationSignal cancellation,
             int maximumMessageBytes, int expectedLength) throws IOException, GeneralSecurityException {
-        Signature signer = Signature.getInstance(shard instanceof LMSPrivateKey ? "LMS" : "XMSS", "BCPQC");
-        signer.initSign(shard);
+        if (remaining(key) != 1) {
+            throw new GeneralSecurityException("Expected exactly one reserved stateful signature");
+        }
+        Signature signer = Signature.getInstance(key instanceof LMSPrivateKey ? "LMS" : "XMSS", "BC");
+        signer.initSign(key);
         byte[] buffer = new byte[8192];
         long count = 0;
         try (InputStream input = content.openStream()) {
@@ -207,7 +210,7 @@ final class StatefulKeySupport {
         }
         cancellation.throwIfCancelled();
         byte[] signature = signer.sign();
-        if (remaining(shard) != 0 || signature.length != expectedLength) {
+        if (remaining(key) != 0 || signature.length != expectedLength) {
             Arrays.fill(signature, (byte) 0);
             throw new GeneralSecurityException("Stateful signature postcondition failed");
         }

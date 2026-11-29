@@ -41,7 +41,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 
-import org.bouncycastle.pqc.jcajce.interfaces.XMSSKey;
+import org.bouncycastle.jcajce.interfaces.XMSSKey;
 
 import zeroecho.core.CryptoAlgorithm;
 import zeroecho.core.alg.common.sig.GenericJcaSignatureContext;
@@ -97,7 +97,7 @@ import zeroecho.core.tag.ThrowingBiPredicate.VerificationBiPredicate;
 public final class XmssSignatureContext implements SignatureContext {
 
     private static final String ALG = "XMSS";
-    private static final String PROVIDER = "BCPQC";
+    private static final String PROVIDER = "BC";
 
     private final GenericJcaSignatureContext delegate;
 

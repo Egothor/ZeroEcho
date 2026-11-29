@@ -116,7 +116,6 @@ module zeroecho.lib {
             zeroecho.core.alg.bike.BikeAlgorithm,
             zeroecho.core.alg.chacha.ChaCha20Poly1305Algorithm,
             zeroecho.core.alg.chacha.ChaChaAlgorithm,
-            zeroecho.core.alg.cmce.CmceAlgorithm,
             zeroecho.core.alg.dh.DhAlgorithm,
             zeroecho.core.alg.digest.Sha2Sha3Algorithm,
             zeroecho.core.alg.ecdh.EcdhAlgorithm,

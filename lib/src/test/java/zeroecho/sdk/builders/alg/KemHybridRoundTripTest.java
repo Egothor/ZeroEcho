@@ -57,7 +57,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import zeroecho.core.alg.bike.BikeKeyGenSpec;
-import zeroecho.core.alg.cmce.CmceKeyGenSpec;
 import zeroecho.core.alg.frodo.FrodoKeyGenSpec;
 import zeroecho.core.alg.hqc.HqcKeyGenSpec;
 import zeroecho.core.alg.kyber.KyberKeyGenSpec;
@@ -140,17 +139,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 3) Classic McEliece (CMCE) — mceliece348864/348864f removed in BC 1.86
-        var cmces = new CmceKeyGenSpec[] { CmceKeyGenSpec.mceliece460896(), CmceKeyGenSpec.mceliece460896f(),
-                CmceKeyGenSpec.mceliece6688128(), CmceKeyGenSpec.mceliece6688128f(), CmceKeyGenSpec.mceliece6960119(),
-                CmceKeyGenSpec.mceliece6960119f(), CmceKeyGenSpec.mceliece8192128(), CmceKeyGenSpec.mceliece8192128f() };
-        for (var spec : cmces) {
-            for (var m : MODES) {
-                out.add(Arguments.of("CMCE", spec, m, "CMCE:" + labelOf(spec) + " · " + m));
-            }
-        }
-
-        // 4) FrodoKEM — frodo640aes/640shake removed in BC 1.86
+        // 3) FrodoKEM — frodo640aes/640shake removed in BC 1.86
         var frodos = new FrodoKeyGenSpec[] { FrodoKeyGenSpec.frodo976aes(), FrodoKeyGenSpec.frodo976shake(),
                 FrodoKeyGenSpec.frodo1344aes(), FrodoKeyGenSpec.frodo1344shake() };
         for (var spec : frodos) {
@@ -159,7 +148,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 5) SABER
+        // 4) SABER
         var sabers = new SaberKeyGenSpec[] { SaberKeyGenSpec.lightsaberkem128r3(), SaberKeyGenSpec.saberkem128r3(),
                 SaberKeyGenSpec.firesaberkem128r3(), SaberKeyGenSpec.lightsaberkem192r3(),
                 SaberKeyGenSpec.saberkem192r3(), SaberKeyGenSpec.firesaberkem192r3(),
@@ -171,7 +160,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 6) BIKE
+        // 5) BIKE
         var bikes = new BikeKeyGenSpec[] { BikeKeyGenSpec.bike128(), BikeKeyGenSpec.bike192(),
                 BikeKeyGenSpec.bike256() };
         for (var spec : bikes) {
@@ -180,7 +169,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 7) HQC
+        // 6) HQC
         var hqcs = new HqcKeyGenSpec[] { HqcKeyGenSpec.hqc128(), HqcKeyGenSpec.hqc192(), HqcKeyGenSpec.hqc256() };
         for (var spec : hqcs) {
             for (var m : MODES) {
@@ -188,7 +177,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 8) SNTRU Prime
+        // 7) SNTRU Prime
         var sntrus = new SntruPrimeKeyGenSpec[] { SntruPrimeKeyGenSpec.sntrup653(), SntruPrimeKeyGenSpec.sntrup761(),
                 SntruPrimeKeyGenSpec.sntrup857(), SntruPrimeKeyGenSpec.sntrup953(), SntruPrimeKeyGenSpec.sntrup1013(),
                 SntruPrimeKeyGenSpec.sntrup1277() };
@@ -198,7 +187,7 @@ class KemHybridRoundTripTest {
             }
         }
 
-        // 9) NTRU LPRime
+        // 8) NTRU LPRime
         var ntrul = new NtrulPrimeKeyGenSpec[] { NtrulPrimeKeyGenSpec.ntrulpr653(), NtrulPrimeKeyGenSpec.ntrulpr761(),
                 NtrulPrimeKeyGenSpec.ntrulpr857(), NtrulPrimeKeyGenSpec.ntrulpr953(),
                 NtrulPrimeKeyGenSpec.ntrulpr1013(), NtrulPrimeKeyGenSpec.ntrulpr1277() };

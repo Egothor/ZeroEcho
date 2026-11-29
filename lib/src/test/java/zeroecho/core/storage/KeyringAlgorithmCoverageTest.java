@@ -104,8 +104,8 @@ class KeyringAlgorithmCoverageTest {
     @Test
     void persistentImporterUniverseHasAcceptedCardinality() {
         List<KeyringImportRegistry.PersistentMapping> mappings = KeyringImportRegistry.mappings();
-        assertEquals(22, count(mappings, KeyringStore.Kind.PUBLIC_KEY));
-        assertEquals(22, count(mappings, KeyringStore.Kind.PRIVATE_KEY));
+        assertEquals(21, count(mappings, KeyringStore.Kind.PUBLIC_KEY));
+        assertEquals(21, count(mappings, KeyringStore.Kind.PRIVATE_KEY));
         assertEquals(6, count(mappings, KeyringStore.Kind.SECRET_KEY));
     }
 
@@ -227,7 +227,7 @@ class KeyringAlgorithmCoverageTest {
             org.junit.jupiter.api.Assertions.assertThrows(zeroecho.core.err.UnsupportedRoleException.class,
                     () -> session.createContext(algorithmId, KeyUsage.SIGN, privateKey));
             assertArrayEquals(before, privateKey.getEncoded());
-            java.security.Signature provider = java.security.Signature.getInstance(algorithmId, "BCPQC");
+            java.security.Signature provider = java.security.Signature.getInstance(algorithmId, "BC");
             provider.initSign(privateKey);
             provider.update(MESSAGE);
             byte[] signature = provider.sign();

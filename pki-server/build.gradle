@@ -50,7 +50,7 @@ dependencies {
     implementation project(':lib')
     implementation platform('tools.jackson:jackson-bom:3.1.5')
     implementation 'tools.jackson.core:jackson-core'
-    testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.86'
+    testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.87'
     testImplementation 'org.mockito:mockito-core:5.23.0'
     mockitoAgent('org.mockito:mockito-core:5.23.0') {
         transitive = false

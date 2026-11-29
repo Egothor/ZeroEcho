@@ -46,8 +46,12 @@ import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.util.Arrays;
 
+import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1Encoding;
+import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.DERBitString;
+import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.crmf.CertReqMsg;
 import org.bouncycastle.asn1.crmf.CertRequest;
 import org.bouncycastle.asn1.crmf.CertTemplateBuilder;
@@ -174,16 +178,17 @@ class CrmfRequestTest {
      */
     @Test
     void rejectsCorrectlySignedButReorderedTemplate() throws Exception {
-        org.bouncycastle.asn1.ASN1Sequence fields = org.bouncycastle.asn1.ASN1Sequence.getInstance(
+        ASN1Sequence fields = ASN1Sequence.getInstance(
                 CertReqMsg.getInstance(fixture).getCertReq().getCertTemplate().toASN1Primitive());
-        org.bouncycastle.asn1.crmf.CertTemplate reordered = org.bouncycastle.asn1.crmf.CertTemplate.getInstance(
-                new org.bouncycastle.asn1.DERSequence(new org.bouncycastle.asn1.ASN1Encodable[] {
-                        fields.getObjectAt(1), fields.getObjectAt(0), fields.getObjectAt(2) }));
-        CertRequest request = new CertRequest(7, reordered, null);
+        // The typed CertTemplate parser rejects the field order before we can sign the test input.
+        DERSequence reordered = new DERSequence(new ASN1Encodable[] {
+                fields.getObjectAt(1), fields.getObjectAt(0), fields.getObjectAt(2) });
+        DERSequence request = new DERSequence(new ASN1Integer(7), reordered);
         org.bouncycastle.operator.ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(key.getPrivate());
         try (java.io.OutputStream output = signer.getOutputStream()) { output.write(request.getEncoded(ASN1Encoding.DER)); }
-        byte[] invalid = new CertReqMsg(request, new ProofOfPossession(new POPOSigningKey(null,
-                signer.getAlgorithmIdentifier(), new DERBitString(signer.getSignature()))), null).getEncoded(ASN1Encoding.DER);
+        ProofOfPossession proof = new ProofOfPossession(new POPOSigningKey(null,
+                signer.getAlgorithmIdentifier(), new DERBitString(signer.getSignature())));
+        byte[] invalid = new DERSequence(request, proof).getEncoded(ASN1Encoding.DER);
         assertThrows(IllegalArgumentException.class, () -> CrmfRequest.parse(invalid));
     }
 

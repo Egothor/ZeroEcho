@@ -48,7 +48,7 @@ import zeroecho.core.SecurityLevel;
 
 import org.bouncycastle.crypto.params.LMOtsParameters;
 import org.bouncycastle.crypto.params.LMSigParameters;
-import org.bouncycastle.pqc.jcajce.spec.LMSKeyGenParameterSpec;
+import org.bouncycastle.jcajce.spec.LMSKeyGenParameterSpec;
 
 import zeroecho.core.AlgorithmFamily;
 import zeroecho.core.KeyUsage;
@@ -108,7 +108,7 @@ public final class LmsAlgorithm extends AbstractCryptoAlgorithm {
     private static final String TEXT_LMS = "LMS";
 
 
-    private static final String PROVIDER = "BCPQC";
+    private static final String PROVIDER = "BC";
 
     private static final List<ParameterSetDescriptor<? extends zeroecho.core.spec.AlgorithmKeySpec>> PARAMETER_SETS =
             ParameterSetDescriptor.snapshot(createParameterSets());

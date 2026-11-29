@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.security.GeneralSecurityException;
 
-import org.bouncycastle.pqc.jcajce.interfaces.XMSSKey;
+import org.bouncycastle.jcajce.interfaces.XMSSKey;
 import org.junit.jupiter.api.Test;
 
 /**

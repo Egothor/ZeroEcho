@@ -86,7 +86,7 @@ public final class LmsSignatureContext implements SignatureContext {
     private static final int SUPPORTED_LEVELS = 1;
 
     private static final String ALG = "LMS";
-    private static final String PROVIDER = "BCPQC";
+    private static final String PROVIDER = "BC";
 
     private final GenericJcaSignatureContext delegate;
 

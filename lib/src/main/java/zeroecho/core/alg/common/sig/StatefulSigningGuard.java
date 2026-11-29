@@ -36,9 +36,9 @@ package zeroecho.core.alg.common.sig;
 import java.security.Key;
 import java.util.Locale;
 
-import org.bouncycastle.pqc.jcajce.interfaces.LMSKey;
-import org.bouncycastle.pqc.jcajce.interfaces.XMSSKey;
-import org.bouncycastle.pqc.jcajce.interfaces.XMSSMTKey;
+import org.bouncycastle.jcajce.interfaces.LMSKey;
+import org.bouncycastle.jcajce.interfaces.XMSSKey;
+import org.bouncycastle.jcajce.interfaces.XMSSMTKey;
 
 import zeroecho.core.err.UnsupportedRoleException;
 import zeroecho.core.spec.AlgorithmIdentity;

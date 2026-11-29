@@ -148,8 +148,14 @@ is generated at build time by `GenerateCryptoCatalogTable`.
 | XMSS | `XMSS` | Hash-based, **stateful** signatures | Post-quantum | RFC 8391; signing requires an explicit durable authority |
 | ML-KEM (Kyber) | `ML-KEM` | Key encapsulation | Post-quantum | PQ key establishment (FIPS 203) |
 | X-Wing | `X-Wing` | Key encapsulation (hybrid) | Classic + post-quantum | Hybrid PQ key establishment (X25519 + ML-KEM-768; draft-connolly-cfrg-xwing-kem) |
-| Other PQ KEMs | FrodoKEM, BIKE, Classic McEliece, HQC, NTRU, NTRU Prime, SABER (see `available()`) | Key encapsulation | Post-quantum | Alternative / experimental key establishment |
+| Other PQ KEMs | FrodoKEM, BIKE, HQC, NTRU, NTRU Prime, SABER (see `available()`) | Key encapsulation | Post-quantum | Alternative / experimental key establishment |
 | Symmetric & digests | AES, ChaCha20 / ChaCha20-Poly1305, HMAC, SHA-2 / SHA-3 | AEAD / MAC / digest | Classic | Bulk encryption, integrity, KDF inputs |
+
+ZeroEcho no longer supports Classic McEliece (CMCE) as of the upgrade to
+Bouncy Castle 1.87. Use ML-KEM for new key encapsulation. A keyring that still
+contains CMCE entries cannot be opened by this version. Before upgrading, back
+up the keyring and remove each CMCE entry with the previous release using
+`KeyringStore.removeAlias(alias)`.
 
 Signature families produce and verify signatures; KEM families establish a shared
 secret between a public/private key pair and are used with an AEAD cipher (for

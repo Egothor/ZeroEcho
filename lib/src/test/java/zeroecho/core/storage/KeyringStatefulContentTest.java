@@ -110,7 +110,7 @@ class KeyringStatefulContentTest {
             assertThrows(IOException.class, () -> signer.sign(stalled, CancellationSignal.NONE, 4));
             byte[] empty = signer.sign(new ImmutableByteContent(new byte[0]), CancellationSignal.NONE, 0);
             assertEquals(5, KeyringStatefulSigningTest.leaf("XMSS", empty));
-            java.security.Signature verifier = java.security.Signature.getInstance("XMSS", "BCPQC");
+            java.security.Signature verifier = java.security.Signature.getInstance("XMSS", "BC");
             verifier.initVerify(store.getPublic("key"));
             assertTrue(verifier.verify(empty));
         }
