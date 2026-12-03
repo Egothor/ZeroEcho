@@ -67,18 +67,16 @@ import zeroecho.pki.api.confirmation.CredentialConfirmationPolicy;
 import zeroecho.pki.api.hybrid.HybridCertificateMode;
 
 /**
- * Strict JSON parser and canonical writer for version 4 certificate-profile
+ * Strict JSON parser and canonical writer for version 5 certificate-profile
  * documents.
  *
  * <p>
  * The codec is stateless and thread-safe. It uses only Jackson Core streaming
- * tokens and creates the existing typed policy model directly.
+ * tokens and creates the existing typed policy model directly. The closed
+ * streaming grammar keeps all bounded field handlers in one codec.
  * </p>
  */
-// The closed streaming grammar intentionally keeps all bounded field handlers in one codec.
-@SuppressWarnings({ "PMD.AvoidDuplicateLiterals", "PMD.AvoidInstantiatingObjectsInLoops",
-        "PMD.AvoidUncheckedExceptionsInSignatures", "PMD.CyclomaticComplexity", "PMD.PreserveStackTrace",
-        "PMD.TooManyMethods", "PMD.CouplingBetweenObjects" })
+@SuppressWarnings({"PMD.AvoidDuplicateLiterals", "PMD.AvoidInstantiatingObjectsInLoops", "PMD.AvoidUncheckedExceptionsInSignatures", "PMD.CyclomaticComplexity", "PMD.PreserveStackTrace", "PMD.TooManyMethods", "PMD.CouplingBetweenObjects"})
 public final class CertificateProfileDocumentCodec {
     private static final String TWIN_CERTIFICATE = "TWIN_CERTIFICATE";
 
@@ -114,6 +112,22 @@ public final class CertificateProfileDocumentCodec {
      *                      violates the profile schema or policy invariants
      */
     public static CertificateProfileDefinition parse(byte[] encodedDocument) {
+        return parse(encodedDocument, false);
+    }
+
+    /**
+     * Converts an authoring document to the canonical profile import format.
+     * An end-entity authoring document omits the derived confirmation policy commitment.
+     *
+     * @param encodedDocument exact UTF-8 bytes following the authoring schema
+     * @return canonical UTF-8 JSON with the derived commitment included when applicable
+     * @throws PkiException if the draft violates the authoring schema, bounds or policy invariants
+     */
+    public static byte[] canonicalizeAuthoringDocument(byte[] encodedDocument) {
+        return writeCanonical(parse(encodedDocument, true));
+    }
+
+    private static CertificateProfileDefinition parse(byte[] encodedDocument, boolean derivePolicyCommitment) {
         if (encodedDocument == null) {
             throw failure("WRONG_TYPE", "$");
         }
@@ -126,7 +140,7 @@ public final class CertificateProfileDocumentCodec {
         preflight(encodedDocument);
         try (JsonParser parser = JSON_FACTORY.createParser(ObjectReadContext.empty(), encodedDocument, 0,
                 encodedDocument.length)) {
-            CertificateProfileDefinition definition = parseDocument(parser);
+            CertificateProfileDefinition definition = parseDocument(parser, derivePolicyCommitment);
             if (parser.nextToken() != null) {
                 throw failure("MALFORMED_JSON", "$");
             }
@@ -235,9 +249,10 @@ public final class CertificateProfileDocumentCodec {
         }
     }
 
-    private static CertificateProfileDefinition parseDocument(JsonParser parser) throws JacksonException {
+    private static CertificateProfileDefinition parseDocument(JsonParser parser, boolean derivePolicyCommitment)
+            throws JacksonException {
         requireToken(parser.nextToken(), JsonToken.START_OBJECT, "$");
-        DocumentFields document = new DocumentFields();
+        DocumentFields document = new DocumentFields(derivePolicyCommitment);
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             requireToken(parser.currentToken(), JsonToken.PROPERTY_NAME, "$");
             String field = parser.currentName();
@@ -320,7 +335,7 @@ public final class CertificateProfileDocumentCodec {
             throw failure("FIELD_FORBIDDEN_FOR_CERTIFICATE_TYPE", "$.confirmationPolicy");
         }
         document.seen = mark(document.seen, 13, "$.confirmationPolicy");
-        document.confirmation = readConfirmationPolicy(parser, "$.confirmationPolicy");
+        document.confirmation = readConfirmationPolicy(parser, "$.confirmationPolicy", document.derivePolicyCommitment);
     }
 
     private static void readDocumentSan(JsonParser parser, DocumentFields document) throws JacksonException {
@@ -396,7 +411,7 @@ public final class CertificateProfileDocumentCodec {
                         document.confirmation.confirmationWindow(),
                         new ConfirmationProofSuiteRef(document.confirmation.proofSuiteId(),
                                 document.confirmation.proofSuiteCommitment()));
-                if (!confirmation.configurationCommitment().equals(
+                if (!document.derivePolicyCommitment && !confirmation.configurationCommitment().equals(
                         document.confirmation.policyCommitment())) {
                     throw new IllegalArgumentException("Confirmation policy commitment differs");
                 }
@@ -415,7 +430,7 @@ public final class CertificateProfileDocumentCodec {
         }
     }
 
-    private static ConfirmationSection readConfirmationPolicy(JsonParser parser, String path)
+    private static ConfirmationSection readConfirmationPolicy(JsonParser parser, String path, boolean derivePolicyCommitment)
             throws JacksonException {
         requireToken(parser.currentToken(), JsonToken.START_OBJECT, path);
         long seen = 0L;
@@ -448,13 +463,16 @@ public final class CertificateProfileDocumentCodec {
                             parser, path + ".proofSuiteCommitment", 64);
                 }
                 case "policyCommitment" -> {
+                    if (derivePolicyCommitment) {
+                        throw failure("UNKNOWN_FIELD", path + ".policyCommitment");
+                    }
                     seen = mark(seen, 4, path + ".policyCommitment");
                     policyCommitment = readBoundedString(parser, path + ".policyCommitment", 64);
                 }
                 default -> throw failure("UNKNOWN_FIELD", path + ".?");
             }
         }
-        requireAll(seen, 5, path);
+        requireAll(seen, derivePolicyCommitment ? 4 : 5, path);
         return new ConfirmationSection(disclosurePolicy, confirmationWindow, proofSuiteId,
                 proofSuiteCommitment, policyCommitment);
     }
@@ -1416,6 +1434,7 @@ public final class CertificateProfileDocumentCodec {
      * Mutable state confined to one streaming top-level document parse.
      */
     private static final class DocumentFields {
+        private final boolean derivePolicyCommitment;
         private long seen;
         private int schemaVersion;
         private CertificateProfileKind certificateType;
@@ -1432,6 +1451,10 @@ public final class CertificateProfileDocumentCodec {
         private LeafSection leaf;
         private CaSection ca;
         private HybridCertificateMode hybridMode = HybridCertificateMode.None.INSTANCE;
+
+        private DocumentFields(boolean derivePolicyCommitment) {
+            this.derivePolicyCommitment = derivePolicyCommitment;
+        }
     }
 
     private record ConfirmationSection(ConfirmationDisclosurePolicy disclosurePolicy,

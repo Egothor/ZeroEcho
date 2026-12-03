@@ -215,6 +215,14 @@ below retains the shipped OWNER_ONLY/PT24H proof-policy values; changing that
 policy requires generating the matching canonical commitment with the supported
 SDK/configuration workflow and validating before registration.
 
+The administration API also accepts authoring documents for `profile.validate`
+and `profile.register`. Supply `derivePolicyCommitment: true` alongside the
+Base64-encoded UTF-8 `document` and omit `confirmationPolicy.policyCommitment`.
+The server validates the draft and derives the commitment before running the
+operation. The flag defaults to false for regular documents, which require the
+exact commitment. `profile.inspect` returns the stored canonical profile in
+the result's Base64 `document` field.
+
 ## CA certificate
 
 `caCertificate` applies only to `ROOT_CA`, `INTERMEDIATE_CA`, and `CROSS_CA`

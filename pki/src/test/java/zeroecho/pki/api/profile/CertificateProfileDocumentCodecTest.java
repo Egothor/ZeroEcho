@@ -64,6 +64,21 @@ import zeroecho.pki.api.confirmation.CredentialConfirmationPolicy;
  * Contract and regression tests for certificate profile document codec.
  */
 final class CertificateProfileDocumentCodecTest {
+    @Test
+    void canonicalizesAuthoringDocumentWithDerivedPolicyCommitment() {
+        String authoring = VALID_DOCUMENT.replaceFirst(",\\s*\"policyCommitment\": \"[0-9a-f]{64}\"", "");
+        byte[] full = CertificateProfileDocumentCodec.writeCanonical(CertificateProfileDocumentCodec.parse(bytes(VALID_DOCUMENT)));
+        assertArrayEquals(full, CertificateProfileDocumentCodec.canonicalizeAuthoringDocument(bytes(authoring)));
+        assertThrows(PkiException.class, () -> CertificateProfileDocumentCodec.parse(bytes(authoring)));
+    }
+
+    @Test
+    void authoringDocumentRejectsExplicitCommitmentAndOversizedInput() {
+        assertThrows(PkiException.class,
+                () -> CertificateProfileDocumentCodec.canonicalizeAuthoringDocument(bytes(VALID_DOCUMENT)));
+        byte[] oversized = new byte[CertificateProfileDocumentCodec.MAXIMUM_DOCUMENT_BYTES + 1];
+        assertThrows(PkiException.class, () -> CertificateProfileDocumentCodec.canonicalizeAuthoringDocument(oversized));
+    }
 
     private static boolean initializationProbe;
 

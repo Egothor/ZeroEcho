@@ -52,6 +52,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import stat
@@ -116,9 +117,9 @@ def _form(screen, initial_directory=None):
         def put(row, text, attr=0):
             screen.addnstr(row, 1, text, width - 2, attr)
         put(0, "ZeroEcho PKI - rootless production installation", curses.A_BOLD)
-        put(1, "Tab/arrows: field   Enter: next   F2: prepare and start   Esc: cancel")
+        put(1, "Tab/arrows: field   Enter: next   F2: continue   Esc: cancel")
         put(2, "* All three blank: create private web CA; otherwise supply all three.")
-        put(3, "Passwords: 16+ characters. Initial admin is root; ordinary admins need other eyes.")
+        put(3, "Passwords: 8+ characters. Initial admin is root; ordinary admins need other eyes.")
         for index, (name, label, _, masked) in enumerate(FIELDS):
             displayed = "*" * len(values[name]) if masked else values[name]
             attr = curses.A_REVERSE if index == selected else 0
@@ -166,12 +167,12 @@ def _validate(values):
     if values["admin"] == values["approver"] or "trusted-proxy" in (values["admin"], values["approver"]):
         raise ValueError("Administrator, approver and trusted-proxy must be distinct")
     for name in ("key_password", "admin_password", "approver_password"):
-        if len(values[name]) < 16 or any(char in values[name] for char in "\n\r\x00"):
-            raise ValueError("Each password needs at least 16 characters and no line breaks")
+        if len(values[name]) < 8 or any(char in values[name] for char in "\n\r\x00"):
+            raise ValueError("Each password needs at least 8 characters and no line breaks")
     if values["admin_password"] == values["approver_password"]:
         raise ValueError("Administrator and approver need different export passwords")
-    if not re.fullmatch(r"[A-Za-z0-9!@#$%^&*()_+=.,:;/?<>\[\]{}|~`-]{16,256}", values["key_password"]):
-        raise ValueError("Keyring password: 16-256 ASCII letters/digits/punctuation; no quotes, spaces or backslash")
+    if not re.fullmatch(r"[A-Za-z0-9!@#$%^&*()_+=.,:;/?<>\[\]{}|~`-]{8,256}", values["key_password"]):
+        raise ValueError("Keyring password: 8-256 ASCII letters/digits/punctuation; no quotes, spaces or backslash")
     directory = Path(values["directory"]).expanduser()
     if not directory.is_absolute() or any(char in str(directory) for char in "\n\r\x00:,"):
         raise ValueError("Data directory must be absolute, without line breaks, colon or comma")
@@ -188,15 +189,20 @@ def _validate(values):
             raise ValueError("A supplied TLS file does not exist")
 
 
-def _preflight():
+def _preflight(*, require_user_manager=True):
+    """Check rootless deployment tools and, when needed, the user systemd session."""
     if sys.platform != "linux" or os.geteuid() == 0:
         raise ValueError("Run on Linux as an ordinary user, without sudo")
-    for executable in ("podman", "openssl", "systemctl", "curl"):
+    executables = ("podman", "openssl", "curl")
+    if require_user_manager:
+        executables += ("systemctl",)
+    for executable in executables:
         if not shutil.which(executable):
             raise ValueError(f"Required executable missing: {executable}")
     if _run([*PODMAN, "info", "--format", "{{.Host.Security.Rootless}}"], capture=True).strip() != b"true":
         raise ValueError("Podman must use a rootless local engine")
-    _run(["systemctl", "--user", "show-environment"], capture=True)
+    if require_user_manager:
+        _run(["systemctl", "--user", "show-environment"], capture=True)
     help_result = subprocess.run(["openssl", "pkcs12", "-help"], capture_output=True, check=False)
     if b"-jdktrust" not in help_result.stdout + help_result.stderr:
         raise ValueError("OpenSSL with pkcs12 -jdktrust support is required (3.4 or later)")
@@ -692,9 +698,33 @@ def _validate_update_image_ids(images):
         raise ValueError("Update requires immutable local server and web image IDs")
 
 
+def _confirm(prompt):
+    """Require an explicit yes before changing host resources."""
+    try:
+        return input(f"{prompt} [y/N] ").strip().lower() in {"y", "yes"}
+    except EOFError:
+        return False
+
+
+def _check_install_network(root, prefix):
+    """Resolve a network collision before provisioning and remove only the confirmed ID."""
+    result = subprocess.run([*PODMAN, "network", "exists", prefix], capture_output=True, check=False)
+    if result.returncode == 1:
+        return
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not check Podman network {prefix} (exit {result.returncode})")
+    network = json.loads(_run([*PODMAN, "network", "inspect", prefix], capture=True))[0]
+    if not _confirm(f"Podman network {prefix} already exists. Remove it and continue?"):
+        raise ValueError(f"Installation cancelled because Podman network {prefix} already exists")
+    if os.path.lexists(root):
+        raise ValueError("Data directory was claimed while awaiting network removal confirmation")
+    _run([*PODMAN, "network", "rm", network["id"]])
+
+
 def _install(values):
+    """Provision a fresh realm and activate user services only with consent."""
     _validate(values)
-    _preflight()
+    _preflight(require_user_manager=False)
     root = Path(values["directory"]).expanduser().resolve()
     prefix = "zeroecho-" + hashlib.sha256(str(root).encode()).hexdigest()[:12]
     # Reserve both service names before any key, store or network mutation.
@@ -702,6 +732,10 @@ def _install(values):
     for name in (prefix + "-server", prefix + "-web"):
         if os.path.lexists(unit_directory / f"{name}.service"):
             raise ValueError("A service for this directory already exists")
+    activate = _confirm("Enable PKI services at user-manager startup and start them now?")
+    if activate:
+        _run(["systemctl", "--user", "show-environment"], capture=True)
+    _check_install_network(root, prefix)
     images = {"server": _image("localhost/zeroecho-pki-server:installer", "deploy/pki-server/Dockerfile"),
               "web": _image("localhost/zeroecho-pki-nginx:installer", "deploy/nginx/Dockerfile")}
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -736,6 +770,10 @@ def _install(values):
                 "admin": values["admin"], "approver": values["approver"]}
     _json(root / "installation.json", manifest)
     shutil.copyfile(Path(__file__), root / "manage.py")
+    register = shlex.join(["systemctl", "--user", "link",
+                           *(str(root / "units" / f"{prefix}-{role}.service") for role in ("server", "web"))])
+    manage = shlex.join([sys.executable, str(root / "manage.py")])
+    directory = shlex.quote(str(root))
     _write(root / "NEXT-STEPS.txt", f"""Web: https://{values['hostname']}:{values['port']}/
 Published on: {values['bind']}
 Import logins/administrator.p12 into the administrator browser; use its form password.
@@ -750,19 +788,25 @@ Only root has the own-decision permission; ordinary administrators still require
 This installer enables only the admin API and console, not ACME/EST/OCSP/public listeners.
 Protect and back up this entire directory consistently while the service is stopped.
 Generated transport and login certificates expire after 365 days; arrange renewal before then.
-Stop: python3 {root / 'manage.py'} stop --directory {root}
-Status: python3 {root / 'manage.py'} status --directory {root}
+If activation was declined, register the units once with:
+  {register}
+Start: {manage} start --directory {directory}
+Stop: {manage} stop --directory {directory}
+Status: {manage} status --directory {directory}
 To start at boot without login, the host administrator must enable user lingering.
 Failure recovery: inspect journalctl --user -u {prefix}-server -u {prefix}-web.
 Do not rerun install or remove state to recover signing operations.
 """)
-    unit_directory.mkdir(parents=True, exist_ok=True)
-    for unit in (root / "units").glob("*.service"):
-        (unit_directory / unit.name).symlink_to(unit)
-    _run(["systemctl", "--user", "daemon-reload"])
-    print("Starting user services and checking published administrator access", flush=True)
-    _run(["systemctl", "--user", "enable", "--now", prefix + "-web.service"])
-    _verify_edge(root, manifest)
+    if activate:
+        unit_directory.mkdir(parents=True, exist_ok=True)
+        for unit in (root / "units").glob("*.service"):
+            (unit_directory / unit.name).symlink_to(unit)
+        _run(["systemctl", "--user", "daemon-reload"])
+        print("Starting user services and checking published administrator access", flush=True)
+        _run(["systemctl", "--user", "enable", "--now", prefix + "-web.service"])
+        _verify_edge(root, manifest)
+    else:
+        print("PKI provisioned. To start its services, use the commands below.", flush=True)
     print((root / "NEXT-STEPS.txt").read_text())
 
 

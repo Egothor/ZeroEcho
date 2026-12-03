@@ -89,6 +89,9 @@ function EntityTable({ navId, listing, initialAuthorityId }: { readonly navId: s
   const discovery = useOperationDescriptors();
   const searchAvailable = listing.listOperationId !== 'credential.search'
     || !discovery.isError && indexDescriptors(discovery.data).has('credential.search');
+  const descriptors = useMemo(() => indexDescriptors(discovery.data), [discovery.data]);
+  const editProfileAvailable = navId === 'profiles' && descriptors.get('profile.register')?.durableRequest === true
+    && descriptors.has('profile.list') && descriptors.has('profile.inspect');
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [createAnchor, setCreateAnchor] = useState<HTMLElement | null>(null);
 
@@ -165,7 +168,7 @@ function EntityTable({ navId, listing, initialAuthorityId }: { readonly navId: s
         ? <Link component={RouterLink} to={administrativeRequestPath(params.row.administrativeRequestId)}>Open request</Link>
         : <Typography variant="caption">Legacy approval-only · no queued operation</Typography>,
     });
-    if (rowActions.length > 0) {
+    if (rowActions.length > 0 || editProfileAvailable) {
       dataColumns.push({
         field: '__actions',
         type: 'actions',
@@ -181,7 +184,7 @@ function EntityTable({ navId, listing, initialAuthorityId }: { readonly navId: s
               rowValues[k] = v;
             }
           }
-          return rowActions.map((op) => (
+          const actions = rowActions.map((op) => (
             <GridActionsCellItem
               key={op.id}
               label={op.title}
@@ -189,11 +192,16 @@ function EntityTable({ navId, listing, initialAuthorityId }: { readonly navId: s
               onClick={() => setDialog({ operationId: op.id, initialValues: rowValues })}
             />
           ));
+          if (editProfileAvailable && typeof rowValues.profileId === 'string') actions.unshift(
+            <GridActionsCellItem key="edit-profile" label="Edit as new version" showInMenu
+              onClick={() => setDialog({ operationId: 'profile.register', initialValues: rowValues })} />,
+          );
+          return actions;
         },
       });
     }
     return dataColumns;
-  }, [rows, rowActions, applied, navId, listing.listOperationId]);
+  }, [rows, rowActions, applied, navId, listing.listOperationId, editProfileAvailable]);
 
   // Index-based grid id: robust for composite-key entities (e.g. repository
   // aliases keyed by authorityId + type) where no single field is unique.
@@ -239,7 +247,7 @@ function EntityTable({ navId, listing, initialAuthorityId }: { readonly navId: s
               key={op.id}
               onClick={() => {
                 setCreateAnchor(null);
-                setDialog({ operationId: op.id, initialValues: { ...(applied ?? {}) } });
+                setDialog({ operationId: op.id, initialValues: op.id === 'profile.register' ? {} : { ...(applied ?? {}) } });
               }}
             >
               {op.title}

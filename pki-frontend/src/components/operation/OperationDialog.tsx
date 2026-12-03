@@ -49,11 +49,13 @@ interface Props {
 /** Runs a single operation inside a modal — used for row actions and Create flows. */
 export function OperationDialog({ operationId, open, onClose, initialValues, onCompleted }: Props) {
   const spec = operationId ? operationSpec(operationId) : undefined;
+  const profileDetails = operationId === 'profile.inspect';
+  const profileForm = operationId === 'profile.register' || operationId === 'profile.validate';
 
   return (
-    <Dialog open={open && !!operationId} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open && !!operationId} onClose={onClose} maxWidth={profileDetails ? 'lg' : profileForm ? 'md' : 'sm'} fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
-        {spec?.title ?? 'Operation'}
+        {operationId === 'profile.register' && initialValues?.profileId ? 'Edit certificate profile' : spec?.title ?? 'Operation'}
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} aria-label="Close">
           <CloseIcon />
         </IconButton>

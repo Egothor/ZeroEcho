@@ -37,6 +37,8 @@ import type { SigningCompletedResult } from '@/api/types';
 import type { OperationSpec } from '@/api/operationSchema';
 import type { AdministrativeRequest, AdministrativeRequestSubmission } from '@/api/administrativeRequests';
 import { operationSpec } from '@/api/operationCatalog';
+import { decodeProfileDocument, encodeProfileDocument, prepareProfileDocument } from '@/api/certificateProfileDocument';
+import { changeProfileField, newCertificateProfile, profileFields, type ProfileObject } from '@/api/certificateProfileSchema';
 import { createDemoState, demoId, type DemoState } from '@/demo/demoData';
 import { discoverableOperations, roleCanInvoke, type DemoRole } from '@/demo/roles';
 
@@ -50,14 +52,12 @@ const REALM = {
 /** Operation id -> demo collection whose contents a list operation returns. */
 const LIST_MAP: Record<string, string> = {
   'ca.list': 'authorities',
-  'profile.list-all': 'profiles',
   'request.list': 'requests',
   'credential.search': 'credentials',
   'credential.list': 'credentials',
   'issuer.generation.list': 'generations',
   'security.disclosure.capability.list': 'capabilities',
   'issuer.path.list': 'chainPaths',
-  'profile.list': 'profiles',
   'publication.list': 'publications',
   'inventory.status': 'statusObjects',
   'revocation.history': 'revocationHistory',
@@ -85,7 +85,6 @@ const LIST_MAP: Record<string, string> = {
 const CREATE_MAP: Record<string, string> = {
   'ca.create': 'authorities',
   'ca.intermediate.create': 'authorities',
-  'profile.register': 'profiles',
   'request.import': 'requests',
   'credential.issue': 'credentials',
   'security.principal.register': 'principals',
@@ -154,7 +153,133 @@ function cursorPage(items: Record<string, unknown>[], key: string, args: Record<
   return { items: page, count: page.length, truncated, ...(truncated ? { nextCursor: String(page.at(-1)?.[key]) } : {}) };
 }
 
+function seedDemoProfiles(profiles: Record<string, unknown>[]) {
+  const draft = newCertificateProfile();
+  const type = profileFields(draft).find(control => control.key === 'certificateType')!;
+  const root = changeProfileField(draft, type, 'ROOT_CA', profileFields);
+  const extendedKeyUsages: Record<string, string> = {
+    serverAuth: '1.3.6.1.5.5.7.3.1', clientAuth: '1.3.6.1.5.5.7.3.2', codeSigning: '1.3.6.1.5.5.7.3.3',
+  };
+  for (const profile of profiles) {
+    const eku = extendedKeyUsages[String(profile.eku)];
+    const defaults: ProfileObject = eku ? {
+      ...draft,
+      leafCertificate: { ...(draft.leafCertificate as ProfileObject), extendedKeyUsage: [eku] },
+      confirmationPolicy: {
+        ...(draft.confirmationPolicy as ProfileObject),
+        policyCommitment: '4933b3d9a9dd31b972d5835884ed8d331928e6ac0feb802d28ab9a30',
+      },
+    } : root;
+    const document = {
+      ...defaults, profileId: String(profile.profileId), profileVersion: Number(profile.profileVersion),
+      displayName: String(profile.displayName ?? 'Code signing certificate'), maxValidity: String(profile.maximumValidity ?? defaults.maxValidity),
+    };
+    Object.assign(profile, profileMetadata(document), { document: encodeProfileDocument(document), canonicalSha256: hexCommitment() });
+  }
+}
+
+class DemoProfileError extends Error {
+  constructor(readonly code: string, readonly status: number) {
+    super(code);
+  }
+}
+
+function profileMetadata(document: ProfileObject): Record<string, unknown> {
+  return {
+    profileId: document.profileId, profileVersion: document.profileVersion, certificateType: document.certificateType,
+    formatId: document.formatId, displayName: document.displayName, maximumValidity: document.maxValidity,
+    publicKeyAlgorithms: (document.leafCertificate as ProfileObject | undefined)?.allowedKeyAlgorithms ?? [],
+    x509BindingPolicies: [(document.algorithmBindings as ProfileObject | undefined)?.mode ?? 'STANDARD_ONLY'],
+  };
+}
+
+function profileReference(profile: Record<string, unknown>) {
+  return { profileId: profile.profileId, profileVersion: profile.profileVersion, canonicalSha256: profile.canonicalSha256 };
+}
+
+function validateProfile(args: Record<string, unknown>): ProfileObject {
+  let document: ProfileObject;
+  try {
+    if (typeof args.document !== 'string') throw new Error('Missing document');
+    document = decodeProfileDocument(args.document);
+  } catch {
+    throw new DemoProfileError('PROFILE_DOCUMENT_INVALID', 400);
+  }
+  if (typeof document.profileId !== 'string' || !document.profileId.trim()
+      || typeof document.displayName !== 'string' || !document.displayName.trim()
+      || typeof document.profileVersion !== 'number' || !Number.isSafeInteger(document.profileVersion) || document.profileVersion < 1
+      || !['END_ENTITY', 'ROOT_CA', 'INTERMEDIATE_CA', 'CROSS_CA'].includes(String(document.certificateType))
+      || !['NONE', 'SINGLE', 'THRESHOLD'].includes(String(document.approvalRequirement))) {
+    throw new DemoProfileError('PROFILE_DOCUMENT_INVALID', 400);
+  }
+  const policy = document.confirmationPolicy;
+  if (document.certificateType === 'END_ENTITY') {
+    if (typeof policy !== 'object' || Array.isArray(policy) || policy === null) {
+      throw new DemoProfileError('PROFILE_DOCUMENT_INVALID', 400);
+    }
+    if (args.derivePolicyCommitment === true && !Object.hasOwn(policy, 'policyCommitment')) {
+      // The demo simulates commitments in local state. The live server validates and derives its canonical digest.
+      return { ...document, confirmationPolicy: { ...policy, policyCommitment: hexCommitment() } };
+    }
+    if (args.derivePolicyCommitment === true || !/^[0-9a-f]{64}$/.test(String(policy.policyCommitment))) {
+      throw new DemoProfileError('PROFILE_DOCUMENT_INVALID', 400);
+    }
+  }
+  return document;
+}
+
+function profileOperation(spec: OperationSpec, args: Record<string, unknown>, profiles: Record<string, unknown>[]) {
+  if (spec.id === 'profile.list-all') {
+    const selection = new Map<string, Record<string, unknown>>();
+    for (const profile of profiles) {
+      const id = String(profile.profileId);
+      if (!selection.has(id) || profile.active) selection.set(id, profile);
+    }
+    const entries = Array.from(selection.values(), ({ profileId, profileVersion, displayName, certificateType, formatId, active }) => ({
+      profileId, ...(active ? { activeVersion: profileVersion, displayName, certificateType, formatId } : {}),
+    }));
+    const page = cursorPage(entries, 'profileId', args);
+    return { profiles: page.items, count: page.count, truncated: page.truncated, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+  }
+  if (spec.id === 'profile.list') {
+    const versions = profiles.filter(profile => profile.profileId === args.profileId)
+      .sort((a, b) => Number(a.profileVersion) - Number(b.profileVersion));
+    const active = versions.find(profile => profile.active);
+    return { profileId: args.profileId, versions: versions.map(({ document: _document, ...metadata }) => metadata),
+      count: versions.length, ...(active ? { activeVersion: active.profileVersion } : {}) };
+  }
+  if (spec.id === 'profile.inspect' || spec.id === 'profile.activate') {
+    const selected = profiles.find(profile => profile.profileId === args.profileId && profile.profileVersion === args.profileVersion);
+    if (!selected) throw new DemoProfileError('PROFILE_VERSION_NOT_FOUND', 404);
+    if (spec.id === 'profile.inspect') return selected;
+    for (const profile of profiles) if (profile.profileId === selected.profileId) profile.active = profile === selected;
+    return profileReference(selected);
+  }
+  const document = validateProfile(args);
+  if (spec.id === 'profile.validate') return { valid: true, formatId: document.formatId, certificateType: document.certificateType };
+  const encoded = encodeProfileDocument(document);
+  const existing = profiles.filter(profile => profile.profileId === document.profileId);
+  const sameVersion = existing.find(profile => profile.profileVersion === document.profileVersion);
+  if (sameVersion?.active && typeof sameVersion.document === 'string') {
+    const sameDocument = args.derivePolicyCommitment === true
+      ? prepareProfileDocument(sameVersion.document) === prepareProfileDocument(encoded)
+      : sameVersion.document === encoded;
+    if (sameDocument) return profileReference(sameVersion);
+  }
+  if (existing.some(profile => Number(profile.profileVersion) >= Number(document.profileVersion))) {
+    throw new DemoProfileError('PROFILE_VERSION_CONFLICT', 409);
+  }
+  const active = document.approvalRequirement === 'NONE';
+  const record = { ...profileMetadata(document), active, document: encoded, canonicalSha256: hexCommitment() };
+  if (active) for (const profile of existing) profile.active = false;
+  profiles.push(record);
+  return profileReference(record);
+}
+
+const PROFILE_OPERATIONS = new Set(['profile.list-all', 'profile.list', 'profile.inspect', 'profile.validate', 'profile.register', 'profile.activate']);
+
 function dispatch(spec: OperationSpec, args: Record<string, unknown>, state: DemoState): unknown {
+  if (PROFILE_OPERATIONS.has(spec.id)) return profileOperation(spec, args, state.profiles ??= []);
   if (spec.id === 'configuration.choices') return { value: {
     formats: [{ formatId: 'x509', displayName: 'X.509 certificate', subjectInput: { label: 'Distinguished name', help: 'Use attribute=value syntax, for example CN=Example Root CA. Full profile rules are checked by the server.', placeholder: 'CN=Example Root CA', pattern: String.raw`^\s*(?:[A-Za-z][A-Za-z0-9-]*|[0-9]+(?:\.[0-9]+)+)\s*=.*$` } }],
     signingProviders: [{ providerId: 'local', displayName: 'Local signing provider' }],
@@ -196,11 +321,10 @@ function dispatch(spec: OperationSpec, args: Record<string, unknown>, state: Dem
     }
     if (spec.id === 'credential.search' || spec.id === 'credential.list' || spec.id === 'issuer.generation.list') items = items.filter((item) => item.authorityId === args.__authorityId);
     if (spec.id === 'inventory.status') items = items.filter((item) => item.issuerCaId === args.issuerCaId);
-    if (spec.id === 'profile.list') return { profileId: args.profileId, versions: items, count: items.length, activeVersion: items.find((item) => item.active)?.profileVersion };
     if (spec.id === 'security.role-template.list') return { value: items };
     if (spec.id === 'security.audit.search') return { value: { events: items, count: items.length } };
     if (spec.id === 'issuer.path.list') return { paths: items, count: items.length };
-    const idKeys: Record<string, string> = { authorities: 'caId', profiles: 'profileId', requests: 'requestId', credentials: 'credentialId', generations: 'issuerId', publications: 'publicationId', statusObjects: 'statusObjectId', algorithmBindings: 'bindingId', capabilities: 'capabilityId' };
+    const idKeys: Record<string, string> = { authorities: 'caId', requests: 'requestId', credentials: 'credentialId', generations: 'issuerId', publications: 'publicationId', statusObjects: 'statusObjectId', algorithmBindings: 'bindingId', capabilities: 'capabilityId' };
     if (idKeys[listKey]) {
       const page = cursorPage(items, idKeys[listKey]!, args);
       if (listKey === 'capabilities') return { value: page };
@@ -225,7 +349,7 @@ function dispatch(spec: OperationSpec, args: Record<string, unknown>, state: Dem
 
   if (spec.id.includes('.inspect') || spec.id === 'ca.inspect' || spec.id === 'credential.inspect') {
     const wantedId = idField(args);
-    const collection = spec.id === 'repository.alias.inspect' ? 'repositoryAliases' : spec.id === 'profile.inspect' ? 'profiles' : spec.id === 'algorithm.binding.inspect' ? 'algorithmBindings' : undefined;
+    const collection = spec.id === 'repository.alias.inspect' ? 'repositoryAliases' : spec.id === 'algorithm.binding.inspect' ? 'algorithmBindings' : undefined;
     for (const key of collection ? [collection] : Object.keys(state)) {
       const found = state[key]?.find((r) => Object.values(r).includes(wantedId) && (args.type === undefined || r.type === args.type) && (args.profileVersion === undefined || r.profileVersion === args.profileVersion));
       if (found) return spec.family === 'SERVER_CONTROL_OPERATION' ? { value: found } : found;
@@ -243,10 +367,13 @@ function dispatch(spec: OperationSpec, args: Record<string, unknown>, state: Dem
 
 /**
  * Creates an in-browser transport that answers the admin API from an in-memory
- * dataset, filtered by the active demo persona. No server, no certificate.
+ * dataset, filtered by the active demo persona.
+ * @param getRole - Returns the persona to use for each request.
+ * @returns Transport backed by isolated, mutable demo state.
  */
 export function createDemoTransport(getRole: () => DemoRole): Transport {
   const state = createDemoState();
+  seedDemoProfiles(state.profiles ?? []);
   // Demo-only receipt state; the production client keeps no workflow registry.
   const signing = new Map<string, { spec: OperationSpec; result: SigningCompletedResult }>();
 
@@ -260,7 +387,10 @@ export function createDemoTransport(getRole: () => DemoRole): Transport {
       entry.record.result = typeof result === 'object' && result !== null ? result as Record<string, unknown> : { value: result };
       if (spec.family === 'SIGNING_OPERATION') entry.record.signingOperationId = demoId('sign');
       entry.record.state = 'SUCCEEDED';
-    } catch { entry.record.state = 'FAILED'; entry.record.failureCode = 'DEMO_OPERATION_FAILED'; }
+    } catch (error) {
+      entry.record.state = 'FAILED';
+      entry.record.failureCode = error instanceof DemoProfileError ? error.code : 'DEMO_OPERATION_FAILED';
+    }
     entry.record.updatedAt = new Date().toISOString();
   };
   return async (req: TransportRequest): Promise<TransportResponse> => {
@@ -365,7 +495,15 @@ export function createDemoTransport(getRole: () => DemoRole): Transport {
         }
         return json(200, envelope(id, 'SUCCEEDED', { value: approval }));
       }
-      const result = dispatch(spec, { ...args, __authorityId: body.authorityId }, state);
+      let result: unknown;
+      try {
+        result = dispatch(spec, { ...args, __authorityId: body.authorityId }, state);
+      } catch (error) {
+        if (!(error instanceof DemoProfileError)) throw error;
+        const classification = error.status === 404 ? 'NOT_FOUND' : 'VALIDATION';
+        return json(error.status, envelope(id, 'FAILED', null, { classification, code: error.code,
+          messageKey: error.code, recoveryRequired: false, reconciliationRequired: false }));
+      }
       if (spec.family === 'SIGNING_OPERATION') {
         const operationId = demoId('sign');
         const kind = id.startsWith('ca.') ? 'CA' : id === 'status.generate' ? 'STATUS' : 'ISSUANCE';

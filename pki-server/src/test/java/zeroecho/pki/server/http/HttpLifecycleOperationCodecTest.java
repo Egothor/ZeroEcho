@@ -33,17 +33,20 @@
  ******************************************************************************/
 package zeroecho.pki.server.http;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
 import zeroecho.pki.api.PkiId;
+import zeroecho.pki.api.profile.BuiltInCertificateProfileCatalog;
 import zeroecho.pki.application.PkiOperation;
 import zeroecho.pki.application.PkiSigningOperation;
 import zeroecho.pki.server.AdministrativeOperation;
@@ -57,6 +60,26 @@ import zeroecho.pki.server.RealmId;
 class HttpLifecycleOperationCodecTest {
     private static final RealmId REALM = new RealmId("production");
     private static final OperationSecurityDescriptors DESCRIPTORS = new OperationSecurityDescriptors();
+
+    @Test
+    void canonicalizesProfileAuthoringInputBeforeRegisteringOrValidating() {
+        byte[] canonical = BuiltInCertificateProfileCatalog.load(getClass().getClassLoader()).stream()
+                .filter(profile -> "server-tls".equals(profile.definition().profileId()))
+                .findFirst().orElseThrow().canonicalJson();
+        String authoring = new String(canonical, StandardCharsets.UTF_8)
+                .replaceFirst(",\"policyCommitment\":\"[0-9a-f]{64}\"", "");
+        String envelope = "{\"version\":1,\"arguments\":{\"document\":\""
+                + Base64.getEncoder().encodeToString(authoring.getBytes(StandardCharsets.UTF_8))
+                + "\",\"derivePolicyCommitment\":true}}";
+        var register = assertInstanceOf(PkiOperation.RegisterProfile.class,
+                pki(decode(PkiOperation.RegisterProfile.NAME, envelope)));
+        var validate = assertInstanceOf(PkiOperation.ValidateProfile.class,
+                pki(decode(PkiOperation.ValidateProfile.NAME, envelope)));
+        assertArrayEquals(canonical, register.document());
+        assertArrayEquals(canonical, validate.document());
+        assertThrows(IllegalArgumentException.class, () -> decode(PkiOperation.RegisterProfile.NAME,
+                envelope.replace(":true", ":\"true\"")));
+    }
 
     /**
      * Checks that credential renewal preserves the certificate object identity under the outer authority scope.

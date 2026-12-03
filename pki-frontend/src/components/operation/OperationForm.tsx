@@ -33,6 +33,7 @@
  ******************************************************************************/
 
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Accordion,
@@ -55,6 +56,9 @@ import { useSubjectInput } from '@/hooks/useSubjectInput';
 import { useDerivedValues } from '@/hooks/useDerivedValues';
 import { OperationField } from '@/components/operation/OperationField';
 import { JsonView } from '@/components/operation/JsonView';
+import { CertificateProfileFields } from '@/components/operation/CertificateProfileFields';
+import { decodeProfileDocument, encodeProfileDocument, loadProfileRevision, prepareProfileDocument } from '@/api/certificateProfileDocument';
+import { newCertificateProfile } from '@/api/certificateProfileSchema';
 
 interface Props {
   readonly spec: OperationSpec;
@@ -101,6 +105,37 @@ function decodePreparedArguments(value: FieldValue): object | undefined {
  * @returns Accessible operation form; prepared arguments are submitted only on operator action.
  */
 export function OperationForm(props: Props) {
+  const { spec, initialValues: prefill } = props;
+  const profileForm = spec.id === 'profile.register' || spec.id === 'profile.validate';
+  const profileId = spec.id === 'profile.register' && typeof prefill?.profileId === 'string' ? prefill.profileId : '';
+  const sourceVersion = prefill?.profileVersion;
+  const [authority, setAuthority] = useState<FieldValue>(prefill?.__authorityId);
+  const revision = useQuery({
+    queryKey: ['editableCertificateProfile', profileId, authority, sourceVersion],
+    enabled: !!profileId && typeof authority === 'string' && authority !== '',
+    queryFn: ({ signal }) => loadProfileRevision(profileId, String(authority), sourceVersion, signal),
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
+    retry: false,
+  });
+  const profileValues = profileForm ? { ...prefill, document: encodeProfileDocument(revision.data ?? newCertificateProfile()) } : prefill;
+  const form = <OperationFormContent {...props} key={profileId ? `${profileId}:${String(authority)}:${String(sourceVersion)}` : spec.id}
+    initialValues={profileValues} profileForm={profileForm} editProfile={!!profileId} />;
+  if (!profileId) return form;
+  return <Stack spacing={2}>
+    {!prefill?.__authorityId && <OperationField
+      field={{ name: '__authorityId', label: 'Authority', type: 'pkiId', ref: 'authority', required: true }}
+      value={authority} onChange={setAuthority} disabled={props.busy || !!revision.data} />}
+    {!authority && <Alert severity="info">Choose an authority to read the profile.</Alert>}
+    {revision.isFetching && <Alert severity="info">Loading certificate profile…</Alert>}
+    {revision.isError && <Alert severity="error">{revision.error.message}</Alert>}
+    {revision.isSuccess && !revision.isFetching && form}
+  </Stack>;
+}
+
+function OperationFormContent(props: Props & { readonly profileForm: boolean; readonly editProfile: boolean }) {
   const { spec, embedded, managedRequest, showApproval = true, onEdited, busy, initialApprovalId, initialDeadline, initialValues: prefill, onSubmit } = props;
   const [enteredValues, setValues] = useState<Record<string, FieldValue>>(() => initialValues(spec, prefill));
   const [approvalId, setApprovalId] = useState(initialApprovalId ?? '');
@@ -118,7 +153,7 @@ export function OperationForm(props: Props) {
     if (approvalId.trim()) (extra as { approvalId?: string }).approvalId = approvalId.trim();
     if (deadline.trim()) (extra as { deadline?: string }).deadline = deadline.trim();
     if (!ready || subjectError || validityError || derived.loading || derived.error || subjectInput.loading || subjectInput.error || busy) return;
-    onSubmit(values, extra);
+    onSubmit(props.profileForm ? { ...values, document: prepareProfileDocument(String(values.document)), derivePolicyCommitment: true } : values, extra);
   };
 
   const target = spec.id === 'security.approval.request' ? operationSpec(String(values.targetOperation ?? '')) : undefined;
@@ -158,6 +193,10 @@ export function OperationForm(props: Props) {
 
         {[...contextFields, ...spec.fields.filter((field) => !field.hidden && !(spec.id === 'security.approval.request' &&
           ['targetArguments', 'targetAuthorityId', ...(targetPrepared ? ['targetOperation'] : [])].includes(field.name)))].map((field) => (
+          props.profileForm && field.name === 'document'
+          ? <CertificateProfileFields key={field.name} editing={props.editProfile} disabled={busy}
+              value={decodeProfileDocument(String(values.document))} onChange={(value) => set('document', encodeProfileDocument(value))} />
+          :
           <OperationField
             key={`${field.name}:${selectionContextKey(field, values)}`}
             error={field.name === 'subjectRef' && subjectError}
@@ -224,7 +263,7 @@ export function OperationForm(props: Props) {
 
         <Box>
           <Button type={embedded ? 'button' : 'submit'} onClick={embedded ? submit : undefined} variant="contained" startIcon={<PlayArrowIcon />} disabled={busy || !ready || derived.loading || !!derived.error || subjectInput.loading || !!subjectInput.error || validityError}>
-            {busy ? 'Running…' : managedRequest ? 'Submit request' : spec.id === 'security.approval.approve' ? 'Approve request' : spec.id === 'security.approval.reject' ? 'Reject request' : embedded ? 'Use these arguments' : spec.id === 'security.approval.request' ? 'Create approval request' : 'Run operation'}
+            {busy ? 'Running…' : props.editProfile && managedRequest ? 'Save new version' : managedRequest ? 'Submit request' : spec.id === 'security.approval.approve' ? 'Approve request' : spec.id === 'security.approval.reject' ? 'Reject request' : embedded ? 'Use these arguments' : spec.id === 'security.approval.request' ? 'Create approval request' : spec.id === 'profile.validate' ? 'Validate profile' : 'Run operation'}
           </Button>
         </Box>
       </Stack>

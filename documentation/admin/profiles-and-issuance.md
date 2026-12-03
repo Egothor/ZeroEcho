@@ -22,11 +22,27 @@ activated for use.
 
 ### Registering and validating
 
+In the web console, open **Certificate Profiles → Create → Register profile**. Enter the
+profile ID and display name, choose the certificate type, then set the validity,
+subject rules, permitted algorithms, key usages and other applicable policy
+fields. The form starts with a TLS server profile at version 1. Review its
+settings before submitting the administrative request.
+
+To revise a profile, open its row actions and choose **Edit as new version**.
+Choose an authority if the console asks for one. The editor loads the selected
+version from **Profile versions**, or the active version from **Profiles** when
+one exists. Change the fields and choose **Save new version**. The stable profile
+ID is retained and the form proposes the highest stored version plus one. Follow
+the submitted administrative request in **Requests**. If another operator
+registers that version first, reopen the editor and reconcile the changes against
+the current versions.
+
 === "Register"
 
-    **Register profile** (`profile.register`) imports a profile document
-    (DER or JSON, base64-encoded) into the realm. The behaviour depends on the
-    profile's `approvalRequirement` field and on whether the content has changed:
+    The web console builds and encodes the profile document from the form.
+    API callers can provide an encoded document to `profile.register`.
+    The behaviour depends on the profile's approval setting and on whether the
+    content has changed:
 
     - **No approval required (`NONE`):** `profile.register` imports the new version
       and immediately activates it. No separate `profile.activate` call is needed.
@@ -48,8 +64,8 @@ activated for use.
 
 - **List profile versions** (`profile.list`) — list the versions of a profile.
   Supply the `profileId` in the filter bar before the table loads.
-- **Inspect profile** (`profile.inspect`) — show one version by `profileId` and
-  `profileVersion`.
+- **Inspect profile** (`profile.inspect`) — show the stored version as a
+  read-only overview of its settings, ordered rules, and version metadata.
 
 ### Activating a version
 

@@ -37,6 +37,7 @@ import { createDemoTransport } from '@/demo/demoBackend';
 import { discoverableOperations, type DemoRole } from '@/demo/roles';
 import type { TransportResponse } from '@/api/transport';
 import { OPERATIONS } from '@/api/operationCatalog';
+import { decodeProfileDocument, encodeProfileDocument, prepareProfileDocument } from '@/api/certificateProfileDocument';
 
 function backend(role: DemoRole) {
   const t = createDemoTransport(() => role);
@@ -52,6 +53,44 @@ function parse(res: TransportResponse): Record<string, unknown> {
 }
 
 describe('demo backend', () => {
+  it('inspects seed documents and retains revisions registered through durable requests', async () => {
+    const b = backend('ADMINISTRATOR');
+    const profileId = 'tls-server-v3';
+    const inspect = async (profileVersion: number) => b.post('/admin/v1/operations/profile.inspect', {
+      version: 1, authorityId: 'ca-root-01', arguments: { profileId, profileVersion },
+    });
+    const old = parse(await inspect(3)).result as { document: string };
+    const previous = decodeProfileDocument(old.document);
+    expect(previous).toMatchObject({ profileId, profileVersion: 3, displayName: 'TLS server certificate' });
+    const revision = { ...previous, profileVersion: 4, displayName: 'Updated demo certificate profile' };
+    const intent = {
+      version: 1, requestId: 'profile-revision', operation: 'profile.register',
+      arguments: { document: prepareProfileDocument(encodeProfileDocument(revision)), derivePolicyCommitment: true },
+    };
+    expect((await b.post('/admin/v1/requests', intent)).status).toBe(202);
+    const completed = parse(await b.get('/admin/v1/requests/profile-revision')).result;
+    expect(completed).toMatchObject({ state: 'SUCCEEDED', result: { profileId, profileVersion: 4 } });
+
+    const current = decodeProfileDocument((parse(await inspect(4)).result as { document: string }).document);
+    expect(current).toMatchObject({ profileVersion: 4, displayName: revision.displayName });
+    expect(current.confirmationPolicy).toHaveProperty('policyCommitment', expect.stringMatching(/^[0-9a-f]{64}$/));
+    expect((parse(await inspect(3)).result as { document: string }).document).toBe(old.document);
+    expect((await inspect(5)).status).toBe(404);
+    const listed = parse(await b.post('/admin/v1/operations/profile.list', {
+      version: 1, authorityId: 'ca-root-01', arguments: { profileId },
+    })).result as { activeVersion: number; versions: { profileVersion: number }[] };
+    expect(listed.activeVersion).toBe(4);
+    expect(listed.versions.map(row => row.profileVersion)).toEqual([3, 4]);
+    expect(listed.versions[0]).not.toHaveProperty('document');
+
+    const conflicting = { ...revision, displayName: 'Conflicting demo edit' };
+    const rejected = await b.post('/admin/v1/operations/profile.register', {
+      version: 1, arguments: { document: prepareProfileDocument(encodeProfileDocument(conflicting)), derivePolicyCommitment: true },
+    });
+    expect(rejected.status).toBe(409);
+    expect(parse(rejected)).toMatchObject({ failure: { code: 'PROFILE_VERSION_CONFLICT' } });
+  });
+
   it('serves realm metadata', async () => {
     const res = await backend('ADMINISTRATOR').get('/admin/v1/realm');
     expect(res.status).toBe(200);

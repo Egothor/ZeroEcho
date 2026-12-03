@@ -538,6 +538,7 @@ final class DefaultPkiOperationExecutor implements PkiOperationExecutor, Revocat
                 .getImportedVersion(request.profileId(), request.profileVersion()).orElseThrow(Missing::new);
         Map<String, PkiOperationValue> result = fields();
         appendProfileVersion(result, version);
+        result.put("document", text(Base64.getEncoder().encodeToString(version.canonicalJson())));
         return result(request.name(), result);
     }
 

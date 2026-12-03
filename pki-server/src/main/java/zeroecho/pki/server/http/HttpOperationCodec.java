@@ -37,10 +37,12 @@ import zeroecho.pki.api.EncodedObject;
 import zeroecho.pki.api.Encoding;
 import zeroecho.pki.api.FormatId;
 import zeroecho.pki.api.KeyRef;
+import zeroecho.pki.api.PkiException;
 import zeroecho.pki.api.PkiId;
 import zeroecho.pki.api.ca.CaState;
 import zeroecho.pki.api.confirmation.CredentialConfirmationProofCas;
 import zeroecho.pki.api.confirmation.CredentialConfirmationProofSubmission;
+import zeroecho.pki.api.profile.CertificateProfileDocumentCodec;
 import zeroecho.pki.api.revocation.RevocationReason;
 import zeroecho.pki.api.status.StatusObjectType;
 import zeroecho.pki.application.OcspResponseService;
@@ -650,6 +652,8 @@ public final class HttpOperationCodec {
 
     /** Strict field decoding for the profiles operation family. */
     private static final class DomainProfiles {
+        private static final String DOCUMENT = "document";
+        private static final String DERIVE_POLICY_COMMITMENT = "derivePolicyCommitment";
         private static final Set<String> NAMES =
                 Set.of(
                         PkiOperation.ListProfiles.NAME,
@@ -680,18 +684,23 @@ public final class HttpOperationCodec {
                     yield new PkiOperation.ActivateProfile(
                             fields.text(TEXT_PROFILEID), fields.longValue("profileVersion"));
                 }
-                case PkiOperation.RegisterProfile.NAME -> {
-                    fields.exact("document");
-                    yield new PkiOperation.RegisterProfile(
-                            Base64.getDecoder().decode(fields.text("document")));
-                }
-                case PkiOperation.ValidateProfile.NAME -> {
-                    fields.exact("document");
-                    yield new PkiOperation.ValidateProfile(
-                            Base64.getDecoder().decode(fields.text("document")));
-                }
+                case PkiOperation.RegisterProfile.NAME -> new PkiOperation.RegisterProfile(document(fields));
+                case PkiOperation.ValidateProfile.NAME -> new PkiOperation.ValidateProfile(document(fields));
                 default -> throw new SecurityException(OPERATION_NOT_EXPOSED);
             };
+        }
+
+        private static byte[] document(Fields fields) {
+            fields.allowed(Set.of(DOCUMENT, DERIVE_POLICY_COMMITMENT));
+            byte[] document = Base64.getDecoder().decode(fields.text(DOCUMENT));
+            if (!fields.contains(DERIVE_POLICY_COMMITMENT) || !fields.bool(DERIVE_POLICY_COMMITMENT)) {
+                return document;
+            }
+            try {
+                return CertificateProfileDocumentCodec.canonicalizeAuthoringDocument(document);
+            } catch (PkiException invalid) {
+                throw new IllegalArgumentException("Invalid certificate profile authoring document", invalid);
+            }
         }
     }
 

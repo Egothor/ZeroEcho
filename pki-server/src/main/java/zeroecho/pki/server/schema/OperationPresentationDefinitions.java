@@ -54,6 +54,9 @@ final class OperationPresentationDefinitions {
     private static final String PARAM_ARTIFACT_HANDLE = "artifactHandle";
 
     private static final String TEXT_PROFILES = "profiles";
+    private static final Map<String, FieldSemantics> PROFILE_AUTHORING_FIELDS = Map.of(
+            "document", new FieldSemantics("base64", "", false, false, false, "", "Certificate profile document.", ""),
+            "derivePolicyCommitment", new FieldSemantics("boolean", "", false, true, false, "", "", ""));
     private static final String TEXT_REALM = "realm";
     private static final String TEXT_LIMIT = "limit";
     private static final String TEXT_INTEGER = "integer";
@@ -238,14 +241,10 @@ final class OperationPresentationDefinitions {
                                 Map.entry(TEXT_PROFILE_ID, new FieldSemantics(TEXT_TEXT, TEXT_PROFILE, false, false, false, "", "", "")),
                                 Map.entry("profileVersion", new FieldSemantics(TEXT_LONG, "profileVersion", false, false, false, "", "", ""))
                         ))),
-                new Presentation("profile.register", "Register profile", "Register a certificate profile document (DER/JSON, base64).", TEXT_PROFILES,
-                        new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
-                                Map.entry("document", new FieldSemantics("base64", "", false, false, false, "", "Base64-encoded profile document.", ""))
-                        ))),
-                new Presentation("profile.validate", "Validate profile", "Validate a certificate profile document without registering it.", TEXT_PROFILES,
-                        new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
-                                Map.entry("document", new FieldSemantics("base64", "", false, false, false, "", "Base64-encoded profile document.", ""))
-                        ))),
+                new Presentation("profile.register", "Register profile", "Register a certificate profile version.", TEXT_PROFILES,
+                        new TransportSemantics(TEXT_REALM, "", PROFILE_AUTHORING_FIELDS)),
+                new Presentation("profile.validate", "Validate profile", "Check a certificate profile draft before registration.", TEXT_PROFILES,
+                        new TransportSemantics(TEXT_REALM, "", PROFILE_AUTHORING_FIELDS)),
                 new Presentation("request.inspect", "Inspect request", "Show one certification request.", "requests",
                         new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
                                 Map.entry("requestId", new FieldSemantics(TEXT_PKI_ID, "request", false, false, false, "", "", ""))

@@ -35,8 +35,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
-import { OperationForm } from '@/components/operation/OperationForm';
+import * as Forms from '@/components/operation/OperationForm';
 import { operationSpec } from '@/api/operationCatalog';
+import { decodeProfileDocument } from '@/api/certificateProfileDocument';
 vi.mock('@/hooks/useDerivedValues', () => ({ useDerivedValues: () => ({ values: {}, loading: false }) }));
 vi.mock('@/hooks/useSubjectInput', () => ({ useSubjectInput: () => ({ metadata: undefined, invalid: false, loading: false, error: null }) }));
 vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ field, value, onChange }: {
@@ -45,7 +46,7 @@ vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ fie
 function mount(targetArguments: string) {
   const submit = vi.fn();
   const client = new QueryClient();
-  render(<QueryClientProvider client={client}><OperationForm spec={operationSpec('security.approval.request')!} initialValues={{ approvalId: 'legacy-only', targetOperation: 'ca.create', targetArguments, targetAuthorityId: 'ca:scope' }} onSubmit={submit} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><Forms.OperationForm spec={operationSpec('security.approval.request')!} initialValues={{ approvalId: 'legacy-only', targetOperation: 'ca.create', targetArguments, targetAuthorityId: 'ca:scope' }} onSubmit={submit} /></QueryClientProvider>);
   return { submit, client };
 }
 it('retains exact arguments and scope in the low-level legacy approval-only form', () => {
@@ -62,4 +63,22 @@ it('blocks malformed prepared JSON in the low-level legacy form', () => {
   expect(screen.getByText(/Prepared arguments are invalid/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Create approval request' })).toBeDisabled();
   view.client.clear();
+});
+
+it('submits named certificate policy fields as a version-one profile document', () => {
+  const submit = vi.fn();
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Forms.OperationForm spec={operationSpec('profile.register')!} managedRequest onSubmit={submit} /></QueryClientProvider>);
+  expect(screen.queryByLabelText(/base64|derive policy commitment/i)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Profile ID' }), { target: { value: 'server-policy' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'Služba' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Allow wildcard DNS names' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+  const values = submit.mock.calls[0]?.[0];
+  expect(values?.derivePolicyCommitment).toBe(true);
+  expect(decodeProfileDocument(values?.document)).toMatchObject({
+    profileId: 'server-policy', profileVersion: 1, displayName: 'Služba',
+    subjectAlternativeNames: { rules: [{ type: 'DNS_NAME', wildcardAllowed: true }] },
+  });
+  client.clear();
 });

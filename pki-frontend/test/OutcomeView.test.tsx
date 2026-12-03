@@ -34,9 +34,11 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { OutcomeView } from '@/components/operation/OutcomeView';
+import * as Outcomes from '@/components/operation/OutcomeView';
 import type { OperationEnvelope } from '@/api/types';
 import type * as Results from '@/components/ResultView';
+import { encodeProfileDocument } from '@/api/certificateProfileDocument';
+import { newCertificateProfile } from '@/api/certificateProfileSchema';
 
 const renderer = vi.hoisted(() => {
   let release!: () => void;
@@ -59,8 +61,17 @@ const pending: OperationEnvelope = {
 };
 
 describe('operation outcomes', () => {
+  it('uses the read-only certificate profile view for the inspect response', () => {
+    const document = encodeProfileDocument({ ...newCertificateProfile(), profileId: 'server-tls', displayName: 'TLS policy' });
+    render(<Outcomes.OutcomeView outcome={{ kind: 'succeeded', envelope: { ...pending, operation: 'profile.inspect',
+      status: 'SUCCEEDED', result: { document }, failure: null } }} />);
+    expect(screen.getByRole('region', { name: 'Certificate profile details' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'TLS policy' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Subject alternative names' })).toBeVisible();
+    expect(screen.queryByText(document)).not.toBeInTheDocument();
+  });
   it('preserves dashboard zero and exposes unavailable and failed measurements separately', async () => {
-    render(<OutcomeView outcome={{ kind: 'succeeded', envelope: { ...pending, operation: 'dashboard.server', status: 'SUCCEEDED',
+    render(<Outcomes.OutcomeView outcome={{ kind: 'succeeded', envelope: { ...pending, operation: 'dashboard.server', status: 'SUCCEEDED',
       result: { approvalPendingTotal: 0, metricStates: {
         approvalPendingTotal: { state: 'AVAILABLE' },
         statusScheduleWorkerRunning: { state: 'UNAVAILABLE', reason: 'NOT_CONFIGURED' },
@@ -76,7 +87,7 @@ describe('operation outcomes', () => {
   });
   it('keeps the receipt visible with a local polling error and can check the same operation', () => {
     const check = vi.fn();
-    render(<OutcomeView outcome={{ kind: 'pending', envelope: pending, operationId: 'sign:1', pollingError: 'Connection lost' }} onCheckStatus={check} />);
+    render(<Outcomes.OutcomeView outcome={{ kind: 'pending', envelope: pending, operationId: 'sign:1', pollingError: 'Connection lost' }} onCheckStatus={check} />);
     expect(screen.getByText('Operation: sign:1')).toBeVisible();
     expect(screen.getByText('Connection lost')).toBeVisible();
     expect(screen.getByText(/does not cancel/)).toBeVisible();
@@ -84,7 +95,7 @@ describe('operation outcomes', () => {
     expect(check).toHaveBeenCalledOnce();
   });
   it('shows reconciliation on a failed outcome without offering approval', () => {
-    render(<OutcomeView outcome={{ kind: 'failed', envelope: { ...pending, status: 'FAILED', result: null,
+    render(<Outcomes.OutcomeView outcome={{ kind: 'failed', envelope: { ...pending, status: 'FAILED', result: null,
       failure: { code: 'OUTCOME_UNKNOWN', classification: 'EXTERNAL_OUTCOME_UNKNOWN', messageKey: 'OUTCOME_UNKNOWN', recoveryRequired: false, reconciliationRequired: true } } }} />);
     expect(screen.getByText('reconciliation required')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Create approval' })).not.toBeInTheDocument();

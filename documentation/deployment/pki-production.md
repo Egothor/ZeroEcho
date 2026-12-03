@@ -43,8 +43,11 @@ From the source checkout, as the service owner without sudo:
 ```
 
 Fill the curses form with the planned network/realm/identity values. Use distinct
-16-character-or-longer export passwords and the form's permitted signing-keyring
-password. F2 validates, prepares and starts; Escape cancels before provisioning.
+export passwords of at least eight characters and the form's permitted signing-keyring
+password. F2 validates the form and continues to the confirmations. Escape cancels
+before provisioning. The installer asks before removing a conflicting Podman
+network or enabling and starting the user services. If you decline service
+activation, use the registration and start commands in `NEXT-STEPS.txt`.
 For an administrative hybrid SDK deployment, add `--hybrid-sdk` to this **fresh
 install** command. It configures the administrative SDK at the external origin;
 it does not provision a public OCSP SDK listener/responder for production.

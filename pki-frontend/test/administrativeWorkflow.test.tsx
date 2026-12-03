@@ -37,11 +37,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OperationRunner } from '@/components/operation/OperationRunner';
-import { OperationDialog } from '@/components/operation/OperationDialog';
+import * as Dialogs from '@/components/operation/OperationDialog';
 import { AdministrativeRequestPage } from '@/pages/AdministrativeRequestPage';
 import { AdministrativeRequestsPage } from '@/pages/AdministrativeRequestsPage';
 import { setTransport, resetTransport, type TransportRequest } from '@/api/transport';
 import { NAV_ITEMS } from '@/app/navigation';
+import { decodeProfileDocument, encodeProfileDocument } from '@/api/certificateProfileDocument';
+import { newCertificateProfile } from '@/api/certificateProfileSchema';
 vi.mock('@/hooks/useDerivedValues', () => ({ useDerivedValues: () => ({ values: {}, loading: false }) }));
 vi.mock('@/hooks/useSubjectInput', () => ({ useSubjectInput: () => ({ metadata: undefined, invalid: false, loading: false, error: null }) }));
 vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ field, value, onChange, disabled }: {
@@ -51,6 +53,41 @@ vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ fie
 afterEach(resetTransport);
 const now = '2026-11-13T12:00:00Z';
 const envelope = (operation: string, result: unknown, status = 'SUCCEEDED') => ({ version: 1, requestId: 'wire', operation, status, result, failure: null });
+
+it('opens an exact profile revision and saves its changes through a durable request', async () => {
+  const calls: TransportRequest[] = [];
+  const source = { ...newCertificateProfile(), profileId: 'server-tls', profileVersion: 2, displayName: 'Previous profile' };
+  setTransport(async request => {
+    calls.push(request);
+    const success = (operation: string, result: unknown) => ({ status: 200, headers: {}, body: JSON.stringify(envelope(operation, result)) });
+    if (request.path === '/admin/v1/operations') return success('operation.list', { count: 1, operations: [{
+      operation: 'profile.register', family: 'PKI_OPERATION', mutating: true, resourceType: 'PROFILE',
+      approval: 'NONE', dataView: 'METADATA_REDACTED', durableRequest: true,
+    }] });
+    if (request.path.endsWith('/profile.list')) return success('profile.list', {
+      profileId: 'server-tls', activeVersion: 2, versions: [{ profileVersion: 2 }, { profileVersion: 4 }],
+    });
+    if (request.path.endsWith('/profile.inspect')) return success('profile.inspect', { document: encodeProfileDocument(source) });
+    return { status: 400, headers: {}, body: JSON.stringify({ failure: { code: 'PROFILE_VERSION_CONFLICT' } }) };
+  });
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><MemoryRouter><Dialogs.OperationDialog open operationId="profile.register" onClose={vi.fn()}
+    initialValues={{ profileId: 'server-tls', profileVersion: 2, __authorityId: 'ca:issuer' }} />
+  </MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByDisplayValue('Previous profile')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Profile ID' })).toHaveAttribute('readonly');
+  expect(screen.getByRole('spinbutton', { name: 'Version' })).toHaveValue(5);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), { target: { value: 'Updated profile' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save new version' }));
+  await waitFor(() => expect(calls.filter(call => call.path === '/admin/v1/requests' && call.method === 'POST')).toHaveLength(1));
+  const read = calls.find(call => call.path.endsWith('/profile.inspect'));
+  expect(JSON.parse(read!.body!)).toMatchObject({ authorityId: 'ca:issuer', arguments: { profileId: 'server-tls', profileVersion: 2 } });
+  const sent = JSON.parse(calls.find(call => call.path === '/admin/v1/requests' && call.method === 'POST')!.body!);
+  expect(sent).toMatchObject({ operation: 'profile.register', arguments: { derivePolicyCommitment: true } });
+  expect(decodeProfileDocument(sent.arguments.document)).toEqual({ ...source, profileVersion: 5, displayName: 'Updated profile' });
+  expect(calls.some(call => call.path.endsWith('/profile.register'))).toBe(false);
+  client.clear();
+});
 function fixture(lost = false, rejected = false) {
   const calls: TransportRequest[] = [];
   let stored: Record<string, unknown> | undefined;
@@ -86,7 +123,7 @@ function fixture(lost = false, rejected = false) {
 function mount(path = '/authorities', closed = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const rendered = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/authorities" element={<OperationDialog operationId="ca.create" open onClose={closed} initialValues={{ formatId: 'x509', subjectRef: 'CN=One Root', profileId: 'root-ca', keyRef: 'zeroecho-lib:root.prv' }} />} />
+    <Route path="/authorities" element={<Dialogs.OperationDialog operationId="ca.create" open onClose={closed} initialValues={{ formatId: 'x509', subjectRef: 'CN=One Root', profileId: 'root-ca', keyRef: 'zeroecho-lib:root.prv' }} />} />
     <Route path="/administrative-requests" element={<AdministrativeRequestsPage />} />
     <Route path="/administrative-requests/:requestId" element={<AdministrativeRequestPage />} />
   </Routes></MemoryRouter></QueryClientProvider>);

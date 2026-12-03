@@ -119,6 +119,23 @@ try:
     assert record['state'] == 'SUCCEEDED', record['state']
     assert operator.submit(intent)['requestId'] == intent['requestId']
     report = json.loads((root/'client-output/algorithm-report.json').read_text())
+    authority = report['generations']['intermediate']['authorityId']
+    coordinates = dict(profileId=profile['profileId'], profileVersion=profile['profileVersion'])
+    original = exercise.operation('profile.inspect', coordinates, authority)
+    edit = json.loads(base64.b64decode(original['document']))
+    assert edit['displayName'] == profile['displayName']
+    edit['profileVersion'] += 1
+    edit['displayName'] += ' revised'
+    edit['confirmationPolicy'].pop('policyCommitment')
+    revised = exercise.job('edited-profile', 'profile.register',
+        dict(document=base64.b64encode(json.dumps(edit).encode()).decode(), derivePolicyCommitment=True))
+    assert revised['profileVersion'] == edit['profileVersion']
+    stored = exercise.operation('profile.inspect',
+        dict(coordinates, profileVersion=edit['profileVersion']), authority)
+    stored_document = json.loads(base64.b64decode(stored['document']))
+    assert stored_document['displayName'] == edit['displayName']
+    assert stored_document['confirmationPolicy']['policyCommitment'] == profile['confirmationPolicy']['policyCommitment']
+    assert exercise.operation('profile.inspect', coordinates, authority)['document'] == original['document']
     for role in ('root', 'intermediate', 'client'):
         credential = exercise.state['artifacts'][role+'.der']['sourceId']
         for representation, suffix in [('original', 'der'), ('pem', 'pem')]:

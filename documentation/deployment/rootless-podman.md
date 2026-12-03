@@ -3,10 +3,9 @@
 See [production deployment](pki-production.md) for the operating sequence and
 [fast-track](pki-fast-track.md) for disposable testing.
 
-`deploy/rootless-pki.sh install` prepares a **fresh** persistent PKI realm and
-starts the production server and web console under the current Linux user's
-systemd manager. It uses the regular nginx mTLS edge and backend, not frontend
-demo mode. One curses form collects all operator inputs before provisioning.
+`deploy/rootless-pki.sh install` prepares a **fresh** persistent PKI realm
+with the regular nginx mTLS edge and backend. The installer asks whether to
+enable and start the services under the current Linux user's systemd manager.
 
 Installation requires a fresh empty version-18 store. An earlier-store migration
 path is not supplied. Check host prerequisites before installation and confirm
@@ -15,7 +14,8 @@ service health and client access afterwards.
 ## Requirements
 
 - Linux, a non-root service owner, local rootless Podman with IPv4 networking,
-  subordinate UID/GID mappings and a working user systemd manager.
+  and subordinate UID/GID mappings. Starting the services requires a working
+  user systemd manager.
 - Python 3 with curses, OpenSSL **3.4+** with `pkcs12 -jdktrust`, curl and systemctl.
   On Debian, install `python3`, `libncursesw6`, `podman`, `uidmap`, `openssl` and
   `curl`; older Debian releases may need a newer OpenSSL package. No dialog,
@@ -47,9 +47,20 @@ for qualification; do not copy its test policy into production implicitly.
 
 The terminal needs at least 78 columns and 22 rows. Tab/arrows move between
 fields; typing appends, Backspace deletes, Ctrl-U clears the current field.
-Passwords are masked. Escape cancels before provisioning; **F2 prepares and
-starts the installation**. Configuration validation errors keep the form open.
+Passwords are masked. Escape cancels before provisioning. **F2** validates the
+form and continues to the confirmation prompts. Configuration validation errors keep the form open.
 The form is in English to remain usable in minimal Linux locales.
+
+If a Podman network with the installation's name already exists, the installer
+reports its name and asks whether to remove it. Declining cancels installation
+before the image builds or data directory creation. Podman refuses to remove
+networks in use by containers.
+
+The service confirmation defaults to No. Answer Yes to register the services,
+enable startup with the user manager, start the services and verify browser
+access. Answer No to provision the realm with its services stopped. Use the
+`systemctl --user link` and start commands printed in `NEXT-STEPS.txt` to
+register and start them manually without enabling automatic startup.
 
 | Field | Meaning |
 | --- | --- |
@@ -59,8 +70,8 @@ The form is in English to remain usable in minimal Linux locales.
 | HTTPS port | Host port between 1024 and 65535, default 8443. Only HTTPS is published; backend has no published port. |
 | Realm ID | Stable realm identifier; also initial display name. |
 | Administrator / independent approver | Distinct principal IDs. The reverse-proxy identity is separately created as `trusted-proxy`. |
-| Signing keyring password | 16-256 ASCII letters, digits or punctuation; unlocks the encrypted signing keyring. No whitespace, quotes or backslash. |
-| Admin / approver PKCS12 password | Distinct passwords of at least 16 characters protecting the two browser identity exports. |
+| Signing keyring password | 8–256 ASCII letters, digits or punctuation. Unlocks the encrypted signing keyring. No whitespace, quotes or backslash. |
+| Admin / approver PKCS12 password | Distinct passwords of at least 8 characters protecting the two browser identity exports. |
 | Existing web PEM chain/key/CA | Either provide all three paths or leave all blank for a generated private deployment CA. The web key must be unencrypted; the chain is leaf first and includes intermediate certificates. The CA bundle must validate that chain. |
 
 The installer checks local rootless Podman and dependencies before provisioning.
@@ -89,7 +100,7 @@ inside the retained private network so nginx's cached backend address survives
 backend replacement. The backend runs as uid 10001 with rootless `keep-id`;
 nginx's container root is mapped to the unprivileged service owner. No host-root
 container, host networking or privileged mode is used. Services pin image IDs,
-restart after failure and start at user-manager startup. Backend readiness uses
+restart after failure. Enabled units start at user-manager startup. Backend readiness uses
 its actual mTLS health check before edge startup. The health command is supplied
 explicitly when creating the container, so it works with OCI images even when
 Podman omits Dockerfile `HEALTHCHECK` metadata. Installation also verifies the

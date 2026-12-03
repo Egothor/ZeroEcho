@@ -53,6 +53,15 @@ def _values(directory):
 
 
 class ValidationTest(unittest.TestCase):
+    def test_passwords_accept_eight_characters_and_reject_seven(self):
+        with tempfile.TemporaryDirectory() as parent:
+            values = _values(Path(parent) / "new")
+            values.update(key_password="signing8", admin_password="admin-08", approver_password="approve8")
+            installer._validate(values)
+            for name in ("key_password", "admin_password", "approver_password"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "at least 8 characters"):
+                    installer._validate(dict(values, **{name: values[name][:-1]}))
+
     def test_valid_form_and_port_boundaries(self):
         with tempfile.TemporaryDirectory() as parent:
             values = _values(Path(parent) / "new")
@@ -172,6 +181,59 @@ class ValidationTest(unittest.TestCase):
         with patch.object(installer.curses, "curs_set"):
             with self.assertRaises(KeyboardInterrupt):
                 installer._form(Screen())
+
+    def test_existing_network_requires_consent_and_removes_only_inspected_id(self):
+        prefix = "zeroecho-existing"
+        for answer in ("", "yes"):
+            with self.subTest(answer=answer), tempfile.TemporaryDirectory() as parent, \
+                 patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                 patch.object(installer, "_run", return_value=b'[{"id":"network-id"}]') as run, \
+                 patch("builtins.input", return_value=answer) as prompt:
+                inspect = [*installer.PODMAN, "network", "inspect", prefix]
+                root = Path(parent) / "new"
+                if answer:
+                    installer._check_install_network(root, prefix)
+                    run.assert_called_with([*installer.PODMAN, "network", "rm", "network-id"])
+                else:
+                    with self.assertRaisesRegex(ValueError, "Installation cancelled"):
+                        installer._check_install_network(root, prefix)
+                    run.assert_called_once_with(inspect, capture=True)
+                self.assertIn(prefix, prompt.call_args.args[0])
+
+    def test_network_lookup_error_aborts_before_provisioning(self):
+        with patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 125)), \
+             patch("builtins.input") as prompt:
+            with self.assertRaisesRegex(RuntimeError, r"network zeroecho-existing \(exit 125\)"):
+                installer._check_install_network(Path("/unused"), "zeroecho-existing")
+        prompt.assert_not_called()
+
+    def test_install_can_leave_services_unregistered_and_stopped(self):
+        network = b'[{"subnets":[{"subnet":"10.90.0.0/24","gateway":"10.90.0.1"}]}]'
+        for activate in (False, True):
+            with self.subTest(activate=activate), tempfile.TemporaryDirectory() as parent:
+                home = Path(parent)
+                root = home / "pki data"
+                with patch.object(installer.Path, "home", return_value=home), \
+                     patch.object(installer, "_preflight") as preflight, patch.object(installer, "_check_install_network"), \
+                     patch.object(installer, "_confirm", return_value=activate), \
+                     patch.object(installer, "_image", return_value="sha256:abc"), \
+                     patch.object(installer, "_tls"), patch.object(installer, "_configuration"), \
+                     patch.object(installer, "_run", return_value=network) as run, \
+                     patch.object(installer, "_verify_edge") as verify, patch("builtins.print"):
+                    installer._install(_values(root))
+                preflight.assert_called_once_with(require_user_manager=False)
+                manifest = json.loads((root / "installation.json").read_text())
+                prefix = manifest["prefix"]
+                unit = home / ".config/systemd/user" / f"{prefix}-web.service"
+                systemctl = [call.args[0] for call in run.call_args_list if call.args[0][0] == "systemctl"]
+                self.assertEqual(activate, unit.is_symlink())
+                self.assertIn("systemctl --user link", (root / "NEXT-STEPS.txt").read_text())
+                if activate:
+                    self.assertIn(["systemctl", "--user", "enable", "--now", unit.name], systemctl)
+                    verify.assert_called_once_with(root, manifest)
+                else:
+                    self.assertEqual([], systemctl)
+                    verify.assert_not_called()
 
     def test_edge_startup_observes_until_https_ready_without_mutation(self):
         manifest = {"hostname": "localhost", "port": 8443, "bind": "127.0.0.1"}
@@ -722,6 +784,7 @@ class TLSIntegrationTest(unittest.TestCase):
         for path in ("provisioning", "logins", "tls/server", "tls/health", "tls/edge", "tls/upstream", "tls/admin-trust", "config", "profiles"):
             (cls.root / path).mkdir(parents=True, exist_ok=True)
         cls.values = _values(cls.root)
+        cls.values.update(admin_password="admin-08", approver_password="approve8")
         cls.password = "test-transport-password-12345"
         cls.fingerprints = installer._tls(cls.root, cls.values, cls.password)
         installer._configuration(cls.root, cls.values, cls.fingerprints)
@@ -834,7 +897,8 @@ class RootlessDeploymentIntegrationTest(unittest.TestCase):
             prefix = "zeroecho-" + installer.hashlib.sha256(str(root).encode()).hexdigest()[:12]
             names = [prefix + "-web.service", prefix + "-server.service"]
             try:
-                installer._install(values)
+                with patch("builtins.input", return_value="yes"):
+                    installer._install(values)
                 manifest = json.loads((root / "installation.json").read_text())
                 keyring = (root / "keyring/ca-keyring.zek").read_bytes()
                 configuration = (root / "config/server.json").read_bytes()

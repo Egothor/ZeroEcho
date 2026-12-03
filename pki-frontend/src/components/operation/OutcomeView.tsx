@@ -36,6 +36,7 @@ import { Alert, AlertTitle, Button, Chip, Stack, Typography } from '@mui/materia
 import { lazy, Suspense } from 'react';
 import type { ExecuteOutcome } from '@/api/operations';
 import { JsonView } from '@/components/operation/JsonView';
+import { CertificateProfileDetails } from '@/components/operation/CertificateProfileDetails';
 
 const ResultView = lazy(() => import('@/components/ResultView').then((m) => ({ default: m.ResultView })));
 
@@ -50,6 +51,9 @@ interface Props {
 export function OutcomeView({ outcome, onCheckStatus, checkingStatus }: Props) {
   switch (outcome.kind) {
     case 'succeeded':
+      if (outcome.envelope.operation === 'profile.inspect' && outcome.envelope.result) {
+        return <CertificateProfileDetails result={outcome.envelope.result} />;
+      }
       return (
         <Alert severity="success">
           <AlertTitle>Succeeded</AlertTitle>

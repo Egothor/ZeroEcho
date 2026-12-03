@@ -32,10 +32,11 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  ******************************************************************************/
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
-import { EntityListPage } from '@/pages/EntityListPage';
+import * as Pages from '@/pages/EntityListPage';
+import { MemoryRouter } from 'react-router-dom';
 import { DOMAIN_LISTINGS } from '@/app/domainListings';
 import type { OperationCatalogResponse } from '@/api/types';
 import type * as Operations from '@/api/operations';
@@ -64,7 +65,7 @@ it.each(['pending', 'failed', 'empty'])('does not expose certificate search when
   discovery.isError = state === 'failed';
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
-    <EntityListPage navId="issuance" title="Certificates" listings={[DOMAIN_LISTINGS.issuance![1]!]} />
+    <Pages.EntityListPage navId="issuance" title="Certificates" listings={[DOMAIN_LISTINGS.issuance![1]!]} />
   </QueryClientProvider>);
   expect(screen.getByText('Certificate search is unavailable for this deployment or identity.')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Load' })).not.toBeInTheDocument();
@@ -77,7 +78,7 @@ it('top-aligns responsive filters with unequal helper content without clipping f
   discovery.data = { count: 1, operations: [{ operation: 'credential.search', family: 'PKI_OPERATION', mutating: false, resourceType: 'CREDENTIAL', approval: 'NONE', dataView: 'METADATA_REDACTED' }] };
   discovery.isLoading = false; discovery.isError = false;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={client}><EntityListPage navId="issuance" title="Certificates" listings={[DOMAIN_LISTINGS.issuance![1]!]} /></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><Pages.EntityListPage navId="issuance" title="Certificates" listings={[DOMAIN_LISTINGS.issuance![1]!]} /></QueryClientProvider>);
   const row = view.container.querySelector('[role="group"][aria-label="Entity filters"]');
   expect(row).not.toBeNull();
   expect(row!.querySelectorAll('small').length).toBeGreaterThan(1);
@@ -91,5 +92,23 @@ it('top-aligns responsive filters with unequal helper content without clipping f
   expect(desktop!.style.getPropertyValue('align-items')).toBe('flex-start');
   expect(row!.getAttribute('style') ?? '').not.toMatch(/height|overflow/);
   expect(row!.textContent).toMatch(/Load|Apply/);
+  client.clear();
+});
+
+it('opens the certificate profile editor from the profiles grid', async () => {
+  discovery.data = { count: 3, operations: ['profile.register', 'profile.list', 'profile.inspect'].map(operation => ({
+    operation, family: 'PKI_OPERATION', mutating: operation === 'profile.register', resourceType: 'PROFILE',
+    approval: 'NONE', dataView: 'METADATA_REDACTED', durableRequest: operation === 'profile.register',
+  })) };
+  discovery.isError = false; discovery.isLoading = false;
+  execute.mockResolvedValue({ kind: 'succeeded', envelope: { result: { profiles: [{ profileId: 'server-tls', activeVersion: 1 }] } } });
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><MemoryRouter><Pages.EntityListPage navId="profiles" title="Profiles"
+    listings={[DOMAIN_LISTINGS.profiles![0]!]} /></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByText('server-tls')).toBeVisible();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'more' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit as new version' }));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Edit certificate profile');
+  expect(screen.getByText('Choose an authority to read the profile.')).toBeVisible();
   client.clear();
 });
