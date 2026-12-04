@@ -57,7 +57,7 @@ final class BcAlgorithmIdentifiers {
 
     private static final DefaultAlgorithmNameFinder NAME_FINDER = new DefaultAlgorithmNameFinder();
     private static final Map<String, String> EGOTHOR_JCA_NAMES = Map.of(
-            zeroecho.core.alg.EgothorAlgorithmOids.OID_SPHINCS_PLUS_CSR_SIGNATURE, "SPHINCSPlus",
+            zeroecho.core.alg.EgothorAlgorithmOids.OID_SPHINCS_PLUS_CSR_SIGNATURE, "SLH-DSA",
             zeroecho.core.alg.EgothorAlgorithmOids.OID_SPHINCS_PLUS_CERTIFICATE_SIGNATURE, "SPHINCSPlus",
             zeroecho.core.alg.EgothorAlgorithmOids.OID_SPHINCS_PLUS_CRL_SIGNATURE, "SPHINCSPlus",
             zeroecho.core.alg.EgothorAlgorithmOids.OID_SPHINCS_PLUS_OCSP_REQUEST_SIGNATURE, "SPHINCSPlus");

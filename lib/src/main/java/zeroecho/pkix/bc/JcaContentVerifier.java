@@ -33,12 +33,16 @@
  ******************************************************************************/
 package zeroecho.pkix.bc;
 
+import java.io.IOException;
 import java.io.OutputStream;
+import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.SignatureException;
+import java.security.spec.PSSParameterSpec;
 import java.util.Objects;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 
 import zeroecho.pkix.AlgorithmIdentifier;
 import zeroecho.pkix.sign.ContentVerifier;
@@ -64,9 +68,18 @@ final class JcaContentVerifier implements ContentVerifier {
         Objects.requireNonNull(publicKey, "publicKey");
         Objects.requireNonNull(algorithm, "algorithm");
         try {
-            this.signature = Signature.getInstance(BcAlgorithmIdentifiers.jcaName(algorithm));
+            boolean rsaPss = PKCSObjectIdentifiers.id_RSASSA_PSS.getId().equals(algorithm.oid());
+            this.signature = Signature.getInstance(rsaPss ? "RSASSA-PSS" : BcAlgorithmIdentifiers.jcaName(algorithm));
             this.signature.initVerify(publicKey);
-        } catch (GeneralSecurityException failure) {
+            if (rsaPss) {
+                if (algorithm.parameterForm() != AlgorithmIdentifier.ParameterForm.EXACT_DER) {
+                    throw new GeneralSecurityException("RSA-PSS signature parameters are required");
+                }
+                AlgorithmParameters parameters = AlgorithmParameters.getInstance("RSASSA-PSS");
+                parameters.init(algorithm.parameters());
+                this.signature.setParameter(parameters.getParameterSpec(PSSParameterSpec.class));
+            }
+        } catch (GeneralSecurityException | IOException failure) {
             throw new IllegalArgumentException("Unsupported signature algorithm: " + algorithm.oid(), failure);
         }
         this.stream = new SignatureUpdateOutputStream(signature);

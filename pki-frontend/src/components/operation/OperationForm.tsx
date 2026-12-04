@@ -33,7 +33,7 @@
  ******************************************************************************/
 
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Accordion,
@@ -41,6 +41,7 @@ import {
   AccordionSummary,
   Box,
   Button,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -59,6 +60,7 @@ import { JsonView } from '@/components/operation/JsonView';
 import { CertificateProfileFields } from '@/components/operation/CertificateProfileFields';
 import { decodeProfileDocument, encodeProfileDocument, loadProfileRevision, prepareProfileDocument } from '@/api/certificateProfileDocument';
 import { newCertificateProfile } from '@/api/certificateProfileSchema';
+import { listGeneratedCsrIntake } from '@/api/generatedCsr';
 
 interface Props {
   readonly spec: OperationSpec;
@@ -135,15 +137,56 @@ export function OperationForm(props: Props) {
   </Stack>;
 }
 
+function GeneratedRequestPicker({ authorityId, value, disabled, update }: {
+  readonly authorityId: string;
+  readonly value: string;
+  readonly disabled?: boolean;
+  readonly update: (submissionId: string, profileId: string) => void;
+}) {
+  const intake = useInfiniteQuery({ queryKey: ['generatedCsr', 'intake', authorityId], enabled: Boolean(authorityId),
+    queryFn: ({ pageParam, signal }) => listGeneratedCsrIntake(authorityId, pageParam, signal),
+    initialPageParam: undefined as string | undefined, getNextPageParam: page => page.next, retry: false });
+  const rows = [...new Map((intake.data?.pages ?? []).flatMap(page => page.submissions)
+    .map(item => [item.submissionId, item])).values()];
+  if (!authorityId) return <Alert severity="info">Choose the receiving CA to find generated requests.</Alert>;
+  return <Stack spacing={1}>
+    {intake.isPending && <Typography role="status">Loading generated requests…</Typography>}
+    {intake.isError && !intake.isFetchNextPageError && <Alert severity="warning">Generated requests could not be loaded.</Alert>}
+    {intake.isSuccess && !rows.length && !intake.hasNextPage && <Typography>No visible generated requests for this CA.</Typography>}
+    {rows.length > 0 && <TextField select label="Generated CSR requests"
+      value={rows.some(item => item.submissionId === value) ? value : ''} disabled={disabled}
+      onChange={event => {
+        const selected = rows.find(item => item.submissionId === event.target.value);
+        if (selected) update(selected.submissionId, selected.profileId);
+      }}>
+      {rows.map(item => <MenuItem key={item.submissionId} value={item.submissionId} disabled={item.lossReported || !!item.credentialId}>
+        {item.profileId} · {item.createdAt} · {item.submissionId}{item.lossReported ? ' · Key loss reported' : ''}
+        {item.credentialId ? ` · Certificate: ${item.credentialId}` : ''}
+      </MenuItem>)}
+    </TextField>}
+    {intake.hasNextPage && <Button size="small" sx={{ alignSelf: 'start' }} disabled={disabled || intake.isFetchingNextPage}
+      onClick={() => void intake.fetchNextPage()}>Load more generated requests</Button>}
+    {intake.isFetchNextPageError && <Alert severity="warning">More generated requests could not be loaded.</Alert>}
+  </Stack>;
+}
+
 function OperationFormContent(props: Props & { readonly profileForm: boolean; readonly editProfile: boolean }) {
   const { spec, embedded, managedRequest, showApproval = true, onEdited, busy, initialApprovalId, initialDeadline, initialValues: prefill, onSubmit } = props;
   const [enteredValues, setValues] = useState<Record<string, FieldValue>>(() => initialValues(spec, prefill));
   const [approvalId, setApprovalId] = useState(initialApprovalId ?? '');
   const [deadline, setDeadline] = useState(initialDeadline ?? '');
+  const [generatedRequest, setGeneratedRequest] = useState(() => spec.id === 'credential.issue'
+    && typeof prefill?.requestId === 'string' && prefill.requestId.startsWith('gcsr:'));
+  const [pickedRequest, setPickedRequest] = useState<{ submissionId: string; authorityId: string } | undefined>(() =>
+    generatedRequest && typeof prefill?.requestId === 'string' && typeof prefill.issuerCaId === 'string'
+      && typeof prefill.profileId === 'string' && prefill.profileId !== ''
+      ? { submissionId: prefill.requestId, authorityId: prefill.issuerCaId } : undefined);
 
   const derived = useDerivedValues(spec, enteredValues);
   const subjectInput = useSubjectInput(spec, enteredValues);
   const values = { ...enteredValues, ...derived.values };
+  const pickedProfile = generatedRequest && pickedRequest && pickedRequest.submissionId === values.requestId
+    && pickedRequest.authorityId === values.issuerCaId;
   const set = (name: string, value: FieldValue) => { if (initialApprovalId) setApprovalId(''); onEdited?.(); setValues((prev) => changeFormValue(spec, prev, name, value)); };
 
   const needsAuthorityInput = spec.scope === 'authority' && !spec.authorityFrom;
@@ -167,7 +210,8 @@ function OperationFormContent(props: Props & { readonly profileForm: boolean; re
   const ready = spec.fields.filter((f) => f.required && !f.hidden).every((f) => hasValue(values[f.name]))
     && contextFields.filter((f) => f.required).every((f) => hasValue(values[f.name]))
     && (!needsAuthorityInput || hasValue(values['__authorityId']))
-    && (!targetPrepared || preparedArguments !== undefined) && !subjectError;
+    && (!targetPrepared || preparedArguments !== undefined) && !subjectError
+    && (!generatedRequest || /^gcsr:[0-9a-f]{64}$/.test(String(values.requestId)));
 
   const hasFields = spec.fields.length > 0 || needsAuthorityInput;
   const authorityHint = useMemo(
@@ -196,6 +240,31 @@ function OperationFormContent(props: Props & { readonly profileForm: boolean; re
           props.profileForm && field.name === 'document'
           ? <CertificateProfileFields key={field.name} editing={props.editProfile} disabled={busy}
               value={decodeProfileDocument(String(values.document))} onChange={(value) => set('document', encodeProfileDocument(value))} />
+          : spec.id === 'credential.issue' && field.name === 'requestId'
+          ? <Stack key={field.name} spacing={1}>
+            {generatedRequest
+              ? <>
+                <GeneratedRequestPicker authorityId={String(values.issuerCaId ?? '')}
+                  value={String(values.requestId ?? '')} disabled={busy} update={(submissionId, profileId) => {
+                    setPickedRequest({ submissionId, authorityId: String(values.issuerCaId) });
+                    set('profileId', profileId);
+                    set('requestId', submissionId);
+                  }} />
+                <TextField label="Generated CSR submission ID" value={values.requestId ?? ''} disabled={busy}
+                  onChange={event => { setPickedRequest(undefined); set('requestId', event.target.value.trim()); }} required
+                  helperText="Choose a request above or enter its submission ID." />
+              </>
+              : <OperationField field={field} context={values} value={values[field.name]} disabled={busy}
+                onChange={value => set(field.name, value)} />}
+            <Button size="small" sx={{ alignSelf: 'start' }} disabled={busy} onClick={() => {
+              setGeneratedRequest(!generatedRequest);
+              setPickedRequest(undefined);
+              set('requestId', '');
+            }}>{generatedRequest ? 'Choose an imported CSR' : 'Find a generated CSR'}</Button>
+          </Stack>
+          : spec.id === 'credential.issue' && field.name === 'profileId' && pickedProfile
+          ? <TextField key={field.name} label="Certificate profile" value={String(values.profileId ?? '')}
+              slotProps={{ htmlInput: { readOnly: true } }} helperText="Profile requested by the applicant." />
           :
           <OperationField
             key={`${field.name}:${selectionContextKey(field, values)}`}
@@ -203,7 +272,14 @@ function OperationFormContent(props: Props & { readonly profileForm: boolean; re
             field={field.name === 'approvalId' && spec.id.startsWith('security.approval.') && !!prefill?.approvalId ? { ...field, readOnly: true } : field.name === 'subjectRef' && subjectInput.metadata ? { ...field, ...subjectInput.metadata } : field.name === 'maximumValidityMillis' && spec.id === 'acme.directory.register' ? { ...field, readOnly: values.__validityMode !== 'CUSTOM', help: `Profile / ACME upper bound: ${String(values.__profileMaximumValidityMillis ?? 'loading')} milliseconds.` } : field}
             context={values}
             value={values[field.name]}
-            onChange={(v) => set(field.name, v)}
+            onChange={(v) => {
+              if (generatedRequest && field.name === 'issuerCaId' && v !== values.issuerCaId) {
+                setPickedRequest(undefined);
+                set('requestId', '');
+                set('profileId', '');
+              }
+              set(field.name, v);
+            }}
             disabled={busy}
           />
         ))}

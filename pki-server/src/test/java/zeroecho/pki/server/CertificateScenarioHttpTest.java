@@ -136,6 +136,98 @@ try:
     assert stored_document['displayName'] == edit['displayName']
     assert stored_document['confirmationPolicy']['policyCommitment'] == profile['confirmationPolicy']['policyCommitment']
     assert exercise.operation('profile.inspect', coordinates, authority)['document'] == original['document']
+    if variant in ('p384', 'hybrid'):
+        from urllib.parse import urlencode, quote
+        receiving_profile = profile['profileId']
+        csr_sans = [dict(type='URI', value='spiffe://zeroecho.invalid/scenario/client')]
+        if variant == 'p384':
+            tls_profile = json.loads((Path(sys.argv[1])/'deploy/pki-server/profiles/server-tls.json').read_text())
+            receiving_profile = tls_profile['profileId']
+            exercise.job('generated-csr-tls-profile', 'profile.register',
+                dict(document=base64.b64encode(json.dumps(tls_profile).encode()).decode()))
+            csr_sans = [dict(type='DNS_NAME', value='service.example.test')]
+        route = '/admin/v1/generated-csr'
+        _, _, catalog_bytes = exercise.api.request('GET', route)
+        allowed = next(item for item in json.loads(catalog_bytes)['result']['authorities']
+            if item['authorityId'] == authority)
+        assert any(p['profileId'] == receiving_profile for p in allowed['profiles'])
+        _, _, choices_bytes = exercise.api.request('GET', route + '?' + urlencode(
+            dict(authorityId=authority, profileId=receiving_profile)))
+        choices = json.loads(choices_bytes)['result']
+        primary = next(item for item in choices['roles'] if item['role'] == 'primary')
+        algorithm = next(item for item in primary['algorithms'] if item['algorithm'] ==
+            ('ECDSA' if variant == 'hybrid' else 'Ed25519'))
+        parameters = dict(curve='secp384r1') if variant == 'hybrid' else {}
+        passphrase = 'constant fixture export passphrase'
+        generated_id = 'generated-csr-e2e'
+        keys = [dict(role='primary', algorithm=algorithm['algorithm'], signature=algorithm['signatures'][0]['id'],
+            parameters=parameters)]
+        if variant == 'hybrid':
+            alternative = next(item for item in choices['roles'] if item['role'] == 'alternative')
+            alt_algorithm = next(item for item in alternative['algorithms'] if item['algorithm'] == 'ML-DSA-87')
+            assert alt_algorithm['parameters'] == []
+            keys.append(dict(role='alternative', algorithm=alt_algorithm['algorithm'],
+                signature=alt_algorithm['signatures'][0]['id'], parameters={}))
+        command = dict(version=1, requestId=generated_id, authorityId=authority,
+            profileId=receiving_profile, policyCommitment=choices['policyCommitment'],
+            subject='CN=ZeroEcho scenario client',
+            sans=csr_sans,
+            keys=keys, passphrase=passphrase)
+        if variant == 'p384':
+            for label, inputs, code in (
+                ('invalid-subject', dict(subject='service.example.test'), 'GENERATED_CSR_SUBJECT_INVALID'),
+                ('missing-san', dict(sans=[]), 'GENERATED_CSR_PROFILE_REJECTED'),
+            ):
+                try:
+                    exercise.api.request('POST', route, dict(command, requestId=label, **inputs))
+                    raise AssertionError('The invalid CSR input was accepted')
+                except ExerciseFailure as failure:
+                    assert str(failure) == code, str(failure)
+        status, headers, generated_bytes = exercise.api.request('POST', route, command)
+        assert status == 201 and 'no-store' in {key.lower(): value for key, value in headers.items()}['cache-control']
+        generated = json.loads(generated_bytes)
+        assert generated['requestId'] == generated_id
+        assert [item['role'] for item in generated['keyExports']] == [item['role'] for item in keys]
+        encrypted = generated['keyExports'][0]['encryptedText'].encode()
+        assert encrypted.startswith(b'-----BEGIN ENCRYPTED PRIVATE KEY-----')
+        try:
+            exercise.api.request('POST', route, command)
+            raise AssertionError('The same generated request was accepted again')
+        except ExerciseFailure as failure:
+            assert str(failure) == 'GENERATED_CSR_ALREADY_ATTEMPTED'
+        status_route = route + '/' + quote(generated_id, safe='')
+        _, _, accepted_bytes = exercise.api.request('GET', status_route)
+        accepted = json.loads(accepted_bytes)['result']
+        assert accepted['state'] == 'ACCEPTED' and 'keyExports' not in accepted
+        assert accepted['submissionId'] == generated['submissionId']
+        _, _, history_bytes = exercise.api.request('GET', route + '/mine')
+        history = json.loads(history_bytes)['result']['requests']
+        assert any(row['requestId'] == generated_id and row['profileId'] == receiving_profile for row in history)
+        assert all('keyExports' not in row for row in history)
+        _, _, pending_bytes = exercise.api.request('GET', route + '/pending')
+        pending = json.loads(pending_bytes)['result']['submissions']
+        assert any(row['submissionId'] == accepted['submissionId'] and row['profileId'] == receiving_profile for row in pending)
+        issued = exercise.job('generated-csr-e2e-issuance', 'credential.issue',
+            dict(issuerCaId=authority, requestId=accepted['submissionId'], profileId=receiving_profile), authority)
+        _, _, issued_bytes = exercise.api.request('GET', status_route)
+        receipt = json.loads(issued_bytes)['result']
+        assert receipt['state'] == 'ISSUED' and receipt['credentialId'] == issued['credentialId']
+        assert receipt['issuerId'] == accepted['issuerId'] and receipt['pathId'] == accepted['pathId']
+        assert 'keyExports' not in receipt
+        _, _, pending_bytes = exercise.api.request('GET', route + '/pending')
+        assert all(row['submissionId'] != accepted['submissionId'] for row in json.loads(pending_bytes)['result']['submissions'])
+        key_spki = subprocess.run(['openssl', 'pkey', '-passin', 'pass:' + passphrase, '-pubout'],
+            input=encrypted, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        leaf_file = root/'generated-csr-leaf.pem'
+        operator.download('certificate', receipt['credentialId'], 'pem', leaf_file)
+        leaf_spki = subprocess.run(['openssl', 'x509', '-in', str(leaf_file), '-pubkey', '-noout'],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        assert key_spki == leaf_spki
+        if variant == 'hybrid':
+            export = root/'generated-csr-alternative.pem'
+            export.write_text(generated['keyExports'][1]['encryptedText'], encoding='ascii')
+            os.chmod(export, 0o600)
+            operator.download('certificate', receipt['credentialId'], 'original', root/'generated-csr-leaf.der')
     for role in ('root', 'intermediate', 'client'):
         credential = exercise.state['artifacts'][role+'.der']['sourceId']
         for representation, suffix in [('original', 'der'), ('pem', 'pem')]:
@@ -198,8 +290,28 @@ finally:
             assertEquals(0, process.exitValue(), () -> read(log) + diagnostic);
             assertTrue(Files.isRegularFile(root.resolve("client-output/client.der")));
             verifyOperatorArtifacts(root, variant);
+            if ("hybrid".equals(variant)) { verifyGeneratedAlternativeKey(root); }
         }
     }
+
+    private static void verifyGeneratedAlternativeKey(Path root) throws Exception {
+        char[] passphrase = "constant fixture export passphrase".toCharArray();
+        try (var parser = new org.bouncycastle.openssl.PEMParser(
+                Files.newBufferedReader(root.resolve("generated-csr-alternative.pem")))) {
+            var encrypted = assertInstanceOf(org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo.class, parser.readObject());
+            var privateInfo = encrypted.decryptPrivateKeyInfo(new org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder()
+                    .setProvider("BC").build(passphrase));
+            var key = assertInstanceOf(org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey.class,
+                    new org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter().setProvider("BC").getPrivateKey(privateInfo));
+            var issued = new org.bouncycastle.cert.X509CertificateHolder(Files.readAllBytes(root.resolve("generated-csr-leaf.der")));
+            var extension = issued.getExtension(new org.bouncycastle.asn1.ASN1ObjectIdentifier("2.5.29.72"));
+            assertNotNull(extension);
+            assertArrayEquals(extension.getExtnValue().getOctets(), key.getPublicKey().getEncoded());
+        } finally {
+            java.util.Arrays.fill(passphrase, '\0');
+        }
+    }
+
     private static void verifyOperatorArtifacts(Path root, String variant) throws Exception {
         var factory = java.security.cert.CertificateFactory.getInstance("X.509", "BC");
         for (String role : java.util.List.of("root", "intermediate", "client")) {

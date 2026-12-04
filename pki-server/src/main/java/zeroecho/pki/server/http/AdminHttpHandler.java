@@ -101,6 +101,7 @@ import java.util.function.BooleanSupplier;
     private final Clock clock;
     private final RequestIds requestIds;
     private final BooleanSupplier ready;
+    private final GeneratedCsrRoute generatedCsr;
 
     /**
      * Composes the administrative HTTP boundary from borrowed realm and execution services.
@@ -123,6 +124,7 @@ import java.util.function.BooleanSupplier;
         this.clock = clock;
         this.requestIds = requestIds;
         this.ready = ready;
+        this.generatedCsr = new GeneratedCsrRoute(realm, configuration, clock);
     }
 
     /**
@@ -499,6 +501,8 @@ import java.util.function.BooleanSupplier;
         if (uri.getRawFragment() != null
                 || uri.getRawQuery() != null
                         && !"/admin/v1/requests".equals(uri.getPath())
+                        && !GeneratedCsrRoute.PATH.equals(uri.getPath())
+                        && !(GeneratedCsrRoute.PATH + "/intake").equals(uri.getPath())
                         && !uri.getRawPath()
                                 .matches(
                                         "/admin/v1/(?:certificate|status)-artifacts/[^/]+/content")) {
@@ -1242,6 +1246,12 @@ import java.util.function.BooleanSupplier;
             PkiServerAuthenticationResult.Authenticated authenticated,
             String principalId)
             throws IOException {
+        if (GeneratedCsrRoute.PATH.equals(path) || path.startsWith(GeneratedCsrRoute.PATH + "/")) {
+            if (!exchange.getRequestURI().getRawPath().equals(path)) {
+                return new HandledRoute(true, notFound(requestId));
+            }
+            return new HandledRoute(true, generatedCsr.respond(exchange, path, requestId, authenticated));
+        }
         if ("/admin/v1/hybrid-sdk/v1".equals(path) || path.startsWith("/admin/v1/hybrid-sdk/v1/")) {
             return new HandledRoute(
                     true,

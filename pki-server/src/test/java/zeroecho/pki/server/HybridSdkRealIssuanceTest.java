@@ -88,6 +88,110 @@ import zeroecho.pkix.Pkix;
  */
 class HybridSdkRealIssuanceTest {
     /**
+     * Checks generated dual-subject proof survives restart, retains applicant ownership
+     * and still requires independent administrative authorization before issuance.
+     * @param directory isolated native PKI fixture directory
+     * @throws Exception if a fixture operation cannot be performed
+     */
+    @Test
+    void generatedDualProofAndReceivingBindingSurviveRestart(@TempDir Path directory) throws Exception {
+        zeroecho.sdk.util.BouncyCastleActivator.init();
+        var configuration = withIssuancePolicy(ManagedKeyGenerationIntegrationTest.configuration(directory));
+        PkiAdminBootstrap.bootstrap(ManagedKeyGenerationIntegrationTest.withoutSigning(configuration),
+                "administrator", "approver", "trusted-proxy");
+        var random = new java.security.SecureRandom();
+        var clock = new TestClock();
+        PkiId authorityId;
+        String submissionId;
+        byte[] alternativeSpki;
+        try (var realm = ServerRealmContext.open(configuration.realm(), dependencies(), clock, random)) {
+            var keys = realm.session().managedKeyGeneration().orElseThrow();
+            var issuerPrimary = keys.generate("1".repeat(64), ManagedKeyGeneration.Parameters.ECDSA_P384);
+            var issuerAlternative = keys.generate("2".repeat(64), ManagedKeyGeneration.Parameters.ML_DSA_87);
+            install(realm, "root-ca", "generated-root", new HybridCertificateMode.AltSignature(
+                    BootstrapAlgorithmIdentities.ML_DSA_87_SIGNATURE.canonicalForm(), issuerAlternative.keyRef().value()),
+                    IssuanceApprovalRequirement.NONE);
+            install(realm, "vpn-client", "generated-leaf", HybridCertificateMode.AltSignature.requested(
+                    BootstrapAlgorithmIdentities.ML_DSA_87_SIGNATURE.canonicalForm()), IssuanceApprovalRequirement.SINGLE);
+            var creation = submit(realm, "generated-root", "ca.create", arguments("formatId", "x509",
+                    "subjectRef", "CN=Generated Test Root", "profileId", "generated-root",
+                    "keyRef", issuerPrimary.keyRef().value(), "signatureAlgorithmId", BootstrapAlgorithmIdentities.ECDSA_SHA384.canonicalForm()));
+            approve(realm, creation);
+            authorityId = authority(realm, credential(process(realm.administrativeRequests(), "generated-root")));
+
+            var submissions = realm.generatedCsrSubmissions();
+            var policy = submissions.resolve(new zeroecho.pki.server.enrollment.GeneratedCsrPolicy.Target(authorityId,
+                    "generated-leaf", Optional.empty()));
+            var reservation = submissions.reserve("administrator", "generated-attempt", policy.binding());
+            var evidence = new CertificateIdentityEvidence(configuration.realm().realmId(), "a".repeat(64), "b".repeat(64),
+                    java.util.Set.of("c".repeat(64)), "d".repeat(64));
+            var actor = new zeroecho.pki.server.spi.PkiServerAuthenticationResult.Authenticated(
+                    AdministrativeAuthenticationMode.DIRECT_MTLS, Optional.empty(), "administrator", Optional.of(evidence));
+            try (var primary = zeroecho.pkix.csr.ApplicantKeyGeneration.generate("ECDSA", Map.of("curve", "secp384r1"),
+                    "SHA384WITHECDSA", random);
+                    var alternative = zeroecho.pkix.csr.ApplicantKeyGeneration.generate("ML-DSA-87", Map.of(), "ML-DSA-87", random)) {
+                var csr = zeroecho.pkix.csr.ApplicantCertificationRequest.create(new javax.security.auth.x500.X500Principal("CN=Generated Applicant"),
+                        List.of(new zeroecho.pkix.GeneralName.UniformResourceIdentifier("spiffe://example.invalid/client/generated")),
+                        primary.publicKey(), Optional.of(alternative.publicKey()), primary.signer());
+                var proof = zeroecho.pki.server.enrollment.GeneratedCsrHybridProof.create(realm.session(), policy.binding(),
+                        configuration.realm().realmId(), "https://example.invalid:443", actor, csr.encoded(), primary, alternative,
+                        clock.instant(), random);
+                assertThrows(IllegalArgumentException.class, () -> submissions.submit(reservation, csr.encoded()));
+                submissionId = submissions.submit(reservation, csr.encoded(), Optional.of(proof)).id();
+                alternativeSpki = alternative.publicKey().getEncoded();
+            }
+            assertTrue(submissions.findOwned("approver", submissionId).isEmpty());
+            assertTrue(submissions.findIssuedOwned("administrator", submissionId).isEmpty());
+            var accepted = submissions.findOwned("administrator", submissionId).orElseThrow();
+            assertTrue(realm.administrativeRequests().generatedCsrOperatorReviewState(accepted).isEmpty());
+            var issuance = submit(realm, "generated-leaf", "credential.issue", arguments("issuerCaId", authorityId.value(),
+                    "requestId", submissionId, "profileId", "generated-leaf"));
+            assertEquals(AdministrativeRequest.State.WAITING_APPROVAL, issuance.state());
+            var workflow = realm.administrativeRequests();
+            workflow.wake();
+            workflow.wake();
+            assertTrue(workflow.list("administrator", 0, 100, Optional.of(issuance.state()),
+                    Optional.empty(), Optional.of("credential.issue")).values().contains(issuance));
+            assertTrue(workflow.list("administrator", 0, 100, Optional.of(AdministrativeRequest.State.SUCCEEDED),
+                    Optional.empty(), Optional.of("credential.issue")).values().isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> workflow.list("administrator", 0, 0,
+                    Optional.empty(), Optional.empty(), Optional.empty()));
+            var summary = workflow.projection(issuance, "administrator", false);
+            assertEquals(new PkiOperationValue.Text(issuance.requestId()), summary.fields().get("requestId"));
+            assertFalse(summary.fields().containsKey("arguments"));
+            assertEquals(Optional.of(AdministrativeRequest.State.WAITING_APPROVAL),
+                    realm.administrativeRequests().generatedCsrReviewState("administrator", submissionId));
+            assertTrue(realm.administrativeRequests().generatedCsrReviewState("approver", submissionId).isEmpty());
+            assertEquals(AdministrativeRequest.State.WAITING_APPROVAL,
+                    realm.administrativeRequests().generatedCsrOperatorReviewState(accepted).orElseThrow());
+        }
+
+        clock.advance(600);
+        try (var realm = ServerRealmContext.open(configuration.realm(), dependencies(), clock, random)) {
+            var expected = realm.generatedCsrSubmissions().findOwnedByRequestId("administrator", "generated-attempt").orElseThrow();
+            assertEquals(submissionId, expected.id());
+            assertTrue(realm.generatedCsrSubmissions().requireSigningInput(submissionId, authorityId, "generated-leaf")
+                    .hybridProof().isPresent());
+            assertTrue(realm.generatedCsrSubmissions().findIssuedForAuthorizedReview(expected).isEmpty());
+            assertEquals(Optional.of(AdministrativeRequest.State.WAITING_APPROVAL),
+                    realm.administrativeRequests().generatedCsrReviewState("administrator", submissionId));
+            var issuance = realm.administrativeRequests().inspect("generated-leaf", "administrator");
+            approve(realm, issuance);
+            PkiId credentialId = credential(process(realm.administrativeRequests(), "generated-leaf"));
+            assertEquals(Optional.of(credentialId), realm.generatedCsrSubmissions().findIssuedOwned("administrator", submissionId));
+            assertEquals(Optional.of(credentialId), realm.generatedCsrSubmissions().findIssuedForAuthorizedReview(expected));
+            assertFalse(realm.generatedCsrSubmissions().lossReportedForAuthorizedReview(expected));
+            assertEquals(zeroecho.pki.server.enrollment.GeneratedCsrSubmissions.BlockResult.ISSUANCE_STARTED,
+                    realm.generatedCsrSubmissions().blockOwned("administrator", submissionId));
+            assertTrue(realm.generatedCsrSubmissions().lossReportedForAuthorizedReview(expected));
+            assertEquals(Optional.of(zeroecho.pki.api.signing.SemanticSigningState.COMPLETED),
+                    realm.generatedCsrSubmissions().findSigningStateOwned("administrator", submissionId));
+            assertTrue(realm.generatedCsrSubmissions().findSigningStateOwned("approver", submissionId).isEmpty());
+            assertArrayEquals(alternativeSpki, alternativeSpki(certificate(realm, credentialId)));
+        }
+    }
+
+    /**
      * Exercises real hybrid CA/leaf issuance, preserving normalized creation defaults and frozen absolute validity across approved restart continuation.
      *
      * @param root isolated JUnit-managed root for filesystem fixtures
@@ -416,8 +520,9 @@ class HybridSdkRealIssuanceTest {
             changedArgs.put("notAfter",new PkiOperationValue.Text(input.validity().notAfter().minusSeconds(1).toString()));
             var changedEnvelope=new PkiOperationValue.ObjectValue(Map.of("version",new PkiOperationValue.IntegerValue(1),
                     "authorityId",new PkiOperationValue.Text(authority.value()),"arguments",new PkiOperationValue.ObjectValue(changedArgs)));
-            assertThrows(AdministrativeRequestCoordinator.ProvisioningConflict.class,()->realm.administrativeRequests().submit("different-date",
+            var conflict = assertThrows(AdministrativeRequestCoordinator.ProvisioningConflict.class,()->realm.administrativeRequests().submit("different-date",
                     request(realm,"ocsp.responder.issue-certificate",changedEnvelope),changedEnvelope,Duration.ofSeconds(30)));
+            assertEquals(admitted.requestId(), conflict.canonicalRequestId());
             var control=AdministrativeWorkflowFixture.control(realm);
             assertEquals(1,control.protocolRecords(ServerControlStore.OCSP_PROVISIONING,0,100).values().size());
             assertTrue(control.protocolRecord(ServerControlStore.ADMINISTRATIVE_REQUEST,"caller-one").isEmpty());
@@ -476,8 +581,9 @@ class HybridSdkRealIssuanceTest {
             assertEquals(canonical.substring(0,canonical.length()-1)+"2",renewal.requestId());approve(realm,renewal);
             var renewed=process(realm.administrativeRequests(),renewal.requestId());assertNotEquals(firstCredential,credential(renewed));
             assertEquals(renewed,realm.administrativeRequests().submit("same-predecessor",request(realm,"ocsp.responder.issue-certificate",renewedEnvelope),renewedEnvelope,Duration.ofSeconds(5)));
-            assertThrows(AdministrativeRequestCoordinator.ProvisioningConflict.class,()->realm.administrativeRequests().submit("historical-initial",
+            var conflict = assertThrows(AdministrativeRequestCoordinator.ProvisioningConflict.class,()->realm.administrativeRequests().submit("historical-initial",
                     request(realm,"ocsp.responder.issue-certificate",selectedEnvelope),selectedEnvelope,Duration.ofSeconds(30)));
+            assertEquals(renewal.requestId(), conflict.canonicalRequestId());
             var row=AdministrativeWorkflowFixture.control(realm).protocolRecords(ServerControlStore.OCSP_PROVISIONING,0,100).values().getFirst();
             var slot=OcspProvisioningSlotCodec.decode(row);assertEquals(credential(renewed),slot.credentialId().orElseThrow());
             assertEquals(2,slot.revision());

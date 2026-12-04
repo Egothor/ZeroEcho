@@ -37,6 +37,8 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ColorModeProvider } from '@/theme/ColorMode';
 import { DemoModeProvider } from '@/demo/DemoModeProvider';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { GeneratedCsrExports } from '@/components/GeneratedCsrExports';
+import { GeneratedCsrPage } from '@/pages/GeneratedCsrPage';
 import { AppLayout } from '@/components/AppLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { DomainPage } from '@/pages/DomainPage';
@@ -66,6 +68,7 @@ const DOMAIN_PATHS = [
   '/disclosure', '/audit', '/acme', '/ocsp', '/est', '/scep', '/cmp', '/enrollment', '/repository', '/configuration',
 ];
 
+/** Provides the authenticated console router and its in-memory request state. */
 export function App() {
   return (
     <ErrorBoundary>
@@ -73,21 +76,24 @@ export function App() {
         <DemoModeProvider>
           <ColorModeProvider>
             <BrowserRouter>
-            <Routes>
-              <Route element={<AppLayout />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="/administrative-requests" element={<AdministrativeRequestsPage />} />
-                <Route path="/administrative-requests/:requestId" element={<AdministrativeRequestPage />} />
-                <Route path="/realm" element={<RealmPage />} />
-                <Route path="/backup" element={<BackupPage />} />
-                <Route path="/operations" element={<OperationsExplorerPage />} />
-                <Route path="/public" element={<PublicRepositoryPage />} />
-                {DOMAIN_PATHS.map((path) => (
-                  <Route key={path} path={`${path}/*`} element={<DomainPage />} />
-                ))}
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Routes>
+              <GeneratedCsrExports>
+                <Routes>
+                  <Route element={<AppLayout />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="/administrative-requests" element={<AdministrativeRequestsPage />} />
+                    <Route path="/administrative-requests/:requestId" element={<AdministrativeRequestPage />} />
+                    <Route path="/requests/generated/:requestId" element={<GeneratedCsrPage />} />
+                    <Route path="/realm" element={<RealmPage />} />
+                    <Route path="/backup" element={<BackupPage />} />
+                    <Route path="/operations" element={<OperationsExplorerPage />} />
+                    <Route path="/public" element={<PublicRepositoryPage />} />
+                    {DOMAIN_PATHS.map((path) => (
+                      <Route key={path} path={`${path}/*`} element={<DomainPage />} />
+                    ))}
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Route>
+                </Routes>
+              </GeneratedCsrExports>
             </BrowserRouter>
           </ColorModeProvider>
         </DemoModeProvider>

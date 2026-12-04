@@ -77,8 +77,10 @@ export interface NavItem {
   readonly operationPrefixes: readonly string[];
 }
 
+/** Categories used to group console navigation entries. */
 export type NavGroup = 'Overview' | 'Issuance' | 'Lifecycle' | 'Trust & Access' | 'Operations' | 'Public';
 
+/** Console destinations and the operations that make each destination relevant. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', path: '/', icon: DashboardIcon, group: 'Overview', operationPrefixes: [] },
   { id: 'administrative-requests', label: 'Requests', path: '/administrative-requests', icon: AssignmentIcon, group: 'Overview', operationPrefixes: [] },
@@ -99,7 +101,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
   { id: 'principals', label: 'Principals', path: '/principals', icon: PeopleIcon, group: 'Trust & Access', operationPrefixes: ['security.principal.'] },
   { id: 'access', label: 'Roles & Grants', path: '/access', icon: SecurityIcon, group: 'Trust & Access', operationPrefixes: ['security.role-', 'security.grant.', 'security.authorization.'] },
-  { id: 'approvals', label: 'Approvals', path: '/approvals', icon: ApprovalIcon, group: 'Trust & Access', operationPrefixes: ['security.approval.'] },
+  { id: 'approvals', label: 'Approvals', path: '/approvals', icon: ApprovalIcon, group: 'Trust & Access', operationPrefixes: ['security.approval.', 'credential.issue'] },
   { id: 'break-glass', label: 'Break-glass', path: '/break-glass', icon: LockOpenIcon, group: 'Trust & Access', operationPrefixes: ['security.break-glass.'] },
   { id: 'disclosure', label: 'Disclosure & Capabilities', path: '/disclosure', icon: VisibilityIcon, group: 'Trust & Access', operationPrefixes: ['security.disclosure.', 'certificate.publication.enroll'] },
   { id: 'audit', label: 'Audit', path: '/audit', icon: HistoryIcon, group: 'Trust & Access', operationPrefixes: ['security.audit'] },
@@ -117,6 +119,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'public', label: 'Public Repository', path: '/public', icon: PublicIcon, group: 'Public', operationPrefixes: [] },
 ];
 
+/** Display order of console navigation groups. */
 export const NAV_GROUP_ORDER: readonly NavGroup[] = [
   'Overview',
   'Issuance',

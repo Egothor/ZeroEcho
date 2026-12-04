@@ -100,6 +100,8 @@ public final class ServerRealmContext implements AutoCloseable { // NOPMD TooMan
     private zeroecho.pki.server.enrollment.EnrollmentRuntime enrollmentRuntime;
     private zeroecho.pki.server.enrollment.EnrollmentCoordinator enrollmentCoordinator;
     private final ServerControlStore control;
+    private final zeroecho.pki.server.enrollment.GeneratedCsrSubmissions generatedCsrSubmissions;
+    private final zeroecho.pki.server.enrollment.GeneratedCsrPolicy generatedCsrPolicy;
     private final zeroecho.pki.server.enrollment.EnrollmentProfileService enrollmentProfiles;
     private final zeroecho.pki.server.enrollment.EnrollmentEndpointRegistry enrollmentEndpoints;
     private final PkiSession session;
@@ -147,6 +149,14 @@ public final class ServerRealmContext implements AutoCloseable { // NOPMD TooMan
             AuditorViews auditorViews, AuditSink auditSink, Clock clock, Optional<String> sdkOrigin) {
         this.configuration = configuration;
         this.control = control;
+        this.generatedCsrPolicy = new zeroecho.pki.server.enrollment.GeneratedCsrPolicy(session, control);
+        this.generatedCsrSubmissions = new zeroecho.pki.server.enrollment.GeneratedCsrSubmissions(configuration.realmId(),
+                session, control, new zeroecho.pki.server.enrollment.GeneratedCsrSubmissions.Limits(
+                        128 * 1024, 64, 1024, 64L * 1024 * 1024,
+                        new zeroecho.pki.server.enrollment.GeneratedCsrSubmissions.AdmissionRate(
+                                java.time.Duration.ofMinutes(1), 8, 64)), clock);
+        this.generatedCsrSubmissions.validateRetained();
+        this.generatedCsrSubmissions.recoverUnfinished();
         this.enrollmentProfiles = new zeroecho.pki.server.enrollment.EnrollmentProfileService(control);
         this.enrollmentEndpoints = new zeroecho.pki.server.enrollment.EnrollmentEndpointRegistry(control, enrollmentProfiles);
         this.session = session;
@@ -496,6 +506,24 @@ public final class ServerRealmContext implements AutoCloseable { // NOPMD TooMan
      * @throws IllegalStateException if the realm is not open
      */
     public ServerRealmConfiguration configuration() { requireOpen(); return configuration; }
+    /**
+     * Returns the realm's read-only generated CSR target resolver.
+     * @return borrowed resolver owned by this open realm
+     */
+    public zeroecho.pki.server.enrollment.GeneratedCsrPolicy generatedCsrPolicy() {
+        requireOpen();
+        return generatedCsrPolicy;
+    }
+
+    /**
+     * Returns the realm's bounded durable generated CSR submission service.
+     * @return borrowed service owned by this open realm
+     */
+    public zeroecho.pki.server.enrollment.GeneratedCsrSubmissions generatedCsrSubmissions() {
+        requireOpen();
+        return generatedCsrSubmissions;
+    }
+
     /**
      * Returns the one long-lived PKI session.
      *

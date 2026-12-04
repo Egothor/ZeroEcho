@@ -64,6 +64,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -74,9 +75,10 @@ import zeroecho.pki.api.hybrid.sdk.HybridSdkValue;
 import zeroecho.pkix.Pkix;
 import zeroecho.pkix.AlgorithmIdentifier;
 import zeroecho.pkix.CertificateExtension;
+import zeroecho.pkix.CertificationRequestException;
 import zeroecho.pkix.GeneralName;
+import zeroecho.pkix.csr.ApplicantCertificationRequest;
 import zeroecho.pkix.csr.CertificationRequest;
-import zeroecho.pkix.csr.CertificationRequestBuilder;
 import zeroecho.pkix.csr.CsrAttribute;
 import java.security.spec.NamedParameterSpec;
 import zeroecho.pkix.PublicKeyIdentity;
@@ -248,22 +250,27 @@ public final class CertificateScenarioCrypto {
         requireVariant(variant);
         Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         KeyPair primary = pair(HYBRID.equals(variant) ? P384 : variant);
-        CertificationRequestBuilder builder = Pkix.certificationRequestBuilder()
-                .subject(new javax.security.auth.x500.X500Principal("CN=ZeroEcho scenario client"))
-                .publicKey(primary.getPublic())
-                .subjectAlternativeNames(List.of(new GeneralName.UniformResourceIdentifier(CLIENT_URI)), false);
+        Optional<PublicKey> alternativePublicKey = Optional.empty();
         if (HYBRID.equals(variant)) {
             KeyPair alternative = pair(MLDSA87);
             write(directory.resolve("alternative.key"), alternative.getPrivate().getEncoded());
             write(directory.resolve("alternative.spki.der"), alternative.getPublic().getEncoded());
-            builder.requestExtension(new CertificateExtension(ALT_SPKI, false, alternative.getPublic().getEncoded()));
+            alternativePublicKey = Optional.of(alternative.getPublic());
         }
         AlgorithmIdentifier algorithm = switch (variant) {
             case RSA4096 -> AlgorithmIdentifier.derNull(RSA_SIGNATURE);
             case MLDSA87 -> AlgorithmIdentifier.absent(ML_OID);
             default -> AlgorithmIdentifier.absent(EC_SIGNATURE);
         };
-        byte[] csr = builder.build(Pkix.signer(primary.getPrivate(), algorithm)).encoded();
+        byte[] csr;
+        try {
+            csr = ApplicantCertificationRequest.create(
+                    new javax.security.auth.x500.X500Principal("CN=ZeroEcho scenario client"),
+                    List.of(new GeneralName.UniformResourceIdentifier(CLIENT_URI)),
+                    primary.getPublic(), alternativePublicKey, Pkix.signer(primary.getPrivate(), algorithm)).encoded();
+        } catch (CertificationRequestException failure) {
+            throw new GeneralSecurityException("Generated certification request did not verify", failure);
+        }
         write(directory.resolve("client.key"), primary.getPrivate().getEncoded());
         write(directory.resolve("client.spki.der"), primary.getPublic().getEncoded());
         write(directory.resolve("client.csr.der"), csr);

@@ -2243,7 +2243,7 @@ public final class EnrollmentCoordinator implements AutoCloseable { // NOPMD Cyc
                 requester.canonicalKeySha256(), requester.legacySpkiSha256(), requester.aliases().union(current));
     }
 
-    private static void validateIdentity(EnrollmentProfile profile, ParsedCertificationRequest parsed) {
+    static void validateIdentity(EnrollmentProfile profile, ParsedCertificationRequest parsed) {
         if (profile.subjectDnPattern().isPresent() && !EnrollmentSubjectPattern.compile(profile.subjectDnPattern().orElseThrow()).matches(parsed.subjectRef().value())) {
             throw unavailable();
         }

@@ -43,15 +43,20 @@ import javax.security.auth.x500.X500Principal;
 
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1Encoding;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.Attribute;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x509.Extensions;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequest;
 
+import zeroecho.core.alg.EgothorAlgorithmOids;
 import zeroecho.pkix.AlgorithmIdentifier;
 import zeroecho.pkix.CertificateExtension;
 import zeroecho.pkix.GeneralName;
+import zeroecho.pkix.Pkix;
+import zeroecho.pkix.PkixEncoding;
 import zeroecho.pkix.csr.CertificationRequest;
 import zeroecho.pkix.csr.CsrAttribute;
 import zeroecho.pkix.sign.ContentVerifier;
@@ -152,12 +157,33 @@ final class BcCertificationRequest implements CertificationRequest {
     public PublicKey publicKey() {
         if (publicKey == null) {
             try {
-                publicKey = new JcaPKCS10CertificationRequest(request).getPublicKey();
-            } catch (java.security.NoSuchAlgorithmException | java.security.InvalidKeyException failure) {
+                SubjectPublicKeyInfo spki = request.getSubjectPublicKeyInfo();
+                if (privateSphincsSpki()) {
+                    publicKey = privateSphincsPublicKey(spki);
+                } else {
+                    publicKey = new JcaPKCS10CertificationRequest(request).getPublicKey();
+                }
+            } catch (java.security.NoSuchAlgorithmException | java.security.InvalidKeyException | IOException failure) {
                 throw new IllegalArgumentException("Unsupported certification-request public key", failure);
             }
         }
         return publicKey;
+    }
+
+    private boolean privateSphincsSpki() {
+        return EgothorAlgorithmOids.OID_SPHINCS_PLUS_SPKI.equals(
+                request.getSubjectPublicKeyInfo().getAlgorithm().getAlgorithm().getId());
+    }
+
+    private static PublicKey privateSphincsPublicKey(SubjectPublicKeyInfo spki) throws IOException {
+        byte[] nested = spki.getPublicKeyData().getOctets();
+        PkixEncoding.requireCanonicalSubjectPublicKeyInfo(nested);
+        var nativeIdentifier = SubjectPublicKeyInfo.getInstance(nested).getAlgorithm();
+        if (spki.getAlgorithm().getParameters() != null || nativeIdentifier.getParameters() != null
+                || !NISTObjectIdentifiers.id_slh_dsa_shake_256s.equals(nativeIdentifier.getAlgorithm())) {
+            throw new IllegalArgumentException("Invalid SPHINCS+ compatibility public key");
+        }
+        return Pkix.publicKeyFromSubjectPublicKeyInfo(nested);
     }
 
     /**
@@ -264,6 +290,11 @@ final class BcCertificationRequest implements CertificationRequest {
      */
     @Override
     public boolean verifySelfSignature() {
+        boolean privateSphincsSignature = EgothorAlgorithmOids.OID_SPHINCS_PLUS_CSR_SIGNATURE.equals(signatureAlgorithm.oid());
+        if (privateSphincsSignature != privateSphincsSpki()
+                || (privateSphincsSignature && signatureAlgorithm.parameterForm() != AlgorithmIdentifier.ParameterForm.ABSENT)) {
+            return false;
+        }
         ContentVerifier verifier = new JcaContentVerifier(publicKey(), signatureAlgorithm);
         try (OutputStream stream = verifier.contentStream()) {
             stream.write(certificationRequestInfo());

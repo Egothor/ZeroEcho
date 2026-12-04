@@ -91,6 +91,10 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
     // The standalone server retains this exact cross-thread publication contract.
     @SuppressWarnings({"PMD.AvoidUsingVolatile"})
     private volatile PkiServerConfiguration.Authentication authentication;
+    private final java.util.concurrent.ConcurrentMap<String, ReviewReference> generatedReviews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record ReviewReference(String requestId, Instant createdAt) {
+    }
     private int scanOffset;
 
     /**
@@ -156,6 +160,7 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
         this.signingPreparation=new AdministrativeSigningPreparation(realm,signingService,sdkAdmission,ocspProvisioning);
         this.requestState=new AdministrativeRequestState(realm,control,clock,ocspProvisioning);
         this.recovery=new AdministrativeRequestRecovery(realm,control,signingService,requestPolicy,requestState);
+        indexGeneratedReviews();
     }
 
     /**
@@ -280,6 +285,67 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
     public ServerControlStore.Page<AdministrativeRequest> list(String viewer,int offset,int limit,
             Optional<AdministrativeRequest.State> state,Optional<String> requester,Optional<String> operation) {
         return requestState.list(viewer, offset, limit, state, requester, operation, requestPolicy);
+    }
+
+    /**
+     * Returns only the latest public administrative state for an owned generated CSR.
+     * The underlying approval, operator identity and target details remain private.
+     * @param authenticatedApplicant already authenticated request owner
+     * @param submissionId exact generated submission identity
+     * @return matching retained issuance state, empty for an absent or unowned request
+     */
+    public Optional<AdministrativeRequest.State> generatedCsrReviewState(String authenticatedApplicant, String submissionId) {
+        return realm.generatedCsrSubmissions().findOwned(authenticatedApplicant, submissionId)
+                .flatMap(this::generatedCsrOperatorReviewState);
+    }
+
+    /** Reads issuance state for a submission already authorized for operator review.
+     * @param submission authorized accepted submission
+     * @return matching administrative request state, if issuance was started
+     */
+    public Optional<AdministrativeRequest.State> generatedCsrOperatorReviewState(
+            zeroecho.pki.server.enrollment.GeneratedCsrSubmissions.Submission submission) {
+        String submissionId = submission.id();
+        var reference = generatedReviews.get(submissionId);
+        if (reference == null) {
+            return Optional.empty();
+        }
+        var binding = submission.binding();
+        return requestState.find(reference.requestId())
+                .filter(value -> generatedSubmissionId(value).filter(submissionId::equals).isPresent())
+                .filter(value -> value.scope().authorityId().filter(binding.target().authorityId()::equals).isPresent()
+                        && value.scope().profileId().filter(binding.profile().profileId()::equals).isPresent())
+                .map(AdministrativeRequest::state);
+    }
+
+    private void indexGeneratedReviews() {
+        try (ServerControlStore.ProtocolCursor cursor = control.protocolSnapshot(ServerControlStore.ADMINISTRATIVE_REQUEST)) {
+            Optional<ServerControlStore.ProtocolRecord> next;
+            while ((next = cursor.next()).isPresent()) {
+                indexGeneratedReview(AdministrativeRequestCodec.decode(next.orElseThrow()));
+            }
+        }
+    }
+
+    private void indexGeneratedReview(AdministrativeRequest value) {
+        generatedSubmissionId(value).ifPresent(submissionId -> {
+            var reference = new ReviewReference(value.requestId(), value.createdAt());
+            generatedReviews.merge(submissionId, reference, (previous, current) -> {
+                int time = previous.createdAt().compareTo(current.createdAt());
+                return time > 0 || time == 0 && previous.requestId().compareTo(current.requestId()) > 0
+                        ? previous : current;
+            });
+        });
+    }
+
+    private static Optional<String> generatedSubmissionId(AdministrativeRequest value) {
+        if (!PkiSigningOperation.IssueCredential.NAME.equals(value.operation())
+                || !(value.envelope().fields().get("arguments") instanceof PkiOperationValue.ObjectValue arguments)
+                || !(arguments.fields().get("requestId") instanceof PkiOperationValue.Text requestId)
+                || !requestId.value().matches("gcsr:[0-9a-f]{64}")) {
+            return Optional.empty();
+        }
+        return Optional.of(requestId.value());
     }
 
     /**
@@ -481,6 +547,7 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
                 control.mutateAdministrativeRequest(AdministrativeRequestCodec.encode(retained),Optional.empty(),Optional.empty(),approval,
                         proof.map(HybridSdkAdmissionService.Acceptance::consumption),
                         provisioning.map(value -> ocspProvisioning.claim(value,retained)));
+                indexGeneratedReview(retained);
             }
             requestState.audit(retained);
             wake(); return retained;
@@ -676,6 +743,11 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
                     ServerOperationGateway.Admission live=realm.gateway().assessAdministrativeRequest(requestPolicy.request(exact));requestPolicy.requireSameAdmission(exact,live);requestPolicy.validateActor(exact);
                     if(exact.sdkProof().isPresent()){ sdkAdmission.validateRetained(exact,requestPolicy.request(exact),exact.envelope()); }
                     cancellation.throwIfCancelled();
+                    if (live.request().operation() instanceof AdministrativeOperation.Signing signing
+                            && signing.operation() instanceof PkiSigningOperation.IssueCredential issue
+                            && issue.requestId().value().startsWith("gcsr:")) {
+                        realm.generatedCsrSubmissions().markIssuanceStarted(issue.requestId().value(), id);
+                    }
                     return recovery.claim(exact,Optional.of(prepared.receipt()));
                 }
             } catch(Exception failure) { service.discard(prepared);throw failure; }

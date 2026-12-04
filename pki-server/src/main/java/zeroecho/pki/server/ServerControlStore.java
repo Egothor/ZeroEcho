@@ -177,6 +177,12 @@ public final class ServerControlStore implements AutoCloseable {
      */
     public static final String ENROLLMENT_REQUEST = "io.zeroecho.server.enrollment-request";
     /**
+     * Immutable applicant-scoped submissions from the generated CSR console flow.
+     */
+    public static final String GENERATED_CSR_SUBMISSION = "io.zeroecho.server.generated-csr-submission";
+    /** Mutually exclusive generated CSR owner block or signing dispatch claim. */
+    public static final String GENERATED_CSR_ISSUANCE_FENCE = "io.zeroecho.server.generated-csr-issuance-fence";
+    /**
      * Stable namespace for quota-reserved CMP transaction manifests.
      */
     public static final String CMP_TRANSACTION = "io.zeroecho.server.cmp-transaction";
@@ -277,7 +283,7 @@ public final class ServerControlStore implements AutoCloseable {
             ACME_AUTHORIZATION, ACME_CHALLENGE, ACME_EVIDENCE, OCSP_RESPONDER,
             REVOCATION_AUDIT_PROJECTION, AUDIT_ANCHOR, ADMINISTRATIVE_REQUEST, AUDIT_EVIDENCE_PROJECTION, ENROLLMENT_PROFILE,
             ENROLLMENT_ENDPOINT, ENROLLMENT_CREDENTIAL, ENROLLMENT_REQUEST, CMP_TRANSACTION, CMP_RESPONSE, ENROLLMENT_KEYGEN,
-            MANAGED_KEY_GENERATION, HYBRID_SDK_INTENT, OCSP_PROVISIONING);
+            MANAGED_KEY_GENERATION, HYBRID_SDK_INTENT, OCSP_PROVISIONING, GENERATED_CSR_SUBMISSION, GENERATED_CSR_ISSUANCE_FENCE);
 
     /**
      * Durable realm-control identity and commitments.

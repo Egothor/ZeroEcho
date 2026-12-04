@@ -35,7 +35,8 @@
 import { Link as RouterLink } from 'react-router-dom';
 import { administrativeRequestPath } from '@/api/administrativeRequests';
 import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { generatedCsrPath, listOwnedGeneratedCsrs, listPendingGeneratedCsrs } from '@/api/generatedCsr';
 import { Alert, Box, Button, Link, Menu, MenuItem, Paper, Skeleton, Stack, Tab, Tabs, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -49,6 +50,7 @@ import {
 import { InProgressRequests } from '@/components/InProgressRequests';
 import { CertificateDownloads } from '@/components/CertificateDownloads';
 import { PageHeader } from '@/components/PageHeader';
+import { GeneratedCsrAction } from '@/components/GeneratedCsrDialog';
 import { OperationBrowser } from '@/components/operation/OperationBrowser';
 import { OperationDialog } from '@/components/operation/OperationDialog';
 import { OperationField } from '@/components/operation/OperationField';
@@ -309,6 +311,47 @@ interface Props {
   readonly initialAuthorityId?: string;
 }
 
+function OwnedGeneratedRequests() {
+  const history = useInfiniteQuery({ queryKey: ['generatedCsr', 'mine'],
+    queryFn: ({ pageParam, signal }) => listOwnedGeneratedCsrs(pageParam, signal),
+    initialPageParam: undefined as string | undefined, getNextPageParam: page => page.next, retry: false });
+  const requests = history.data?.pages.flatMap(page => page.requests) ?? [];
+  return <Stack spacing={1} sx={{ my: 2 }}>
+    <Typography variant="h6">My generated certificate requests</Typography>
+    {history.isPending && <Typography role="status">Loading generated requests…</Typography>}
+    {history.isError && <Alert severity="warning">Generated requests could not be loaded.</Alert>}
+    {history.isSuccess && requests.length === 0 && <Typography>No accepted generated requests.</Typography>}
+    {requests.map(item => <Link key={item.requestId} component={RouterLink} to={generatedCsrPath(item.requestId)}>
+      {item.profileId} · {new Date(item.createdAt).toLocaleString()} · {item.requestId}
+    </Link>)}
+    {history.hasNextPage && <Button sx={{ alignSelf: 'start' }} disabled={history.isFetchingNextPage}
+      onClick={() => void history.fetchNextPage()}>Load more generated requests</Button>}
+  </Stack>;
+}
+
+function PendingGeneratedRequests() {
+  const [selected, setSelected] = useState<{ issuerCaId: string; profileId: string; requestId: string }>();
+  const queue = useInfiniteQuery({ queryKey: ['generatedCsr', 'pending'],
+    queryFn: ({ pageParam, signal }) => listPendingGeneratedCsrs(pageParam, signal),
+    initialPageParam: undefined as string | undefined, getNextPageParam: page => page.next,
+    refetchInterval: 15000, retry: false });
+  const requests = queue.data?.pages.flatMap(page => page.submissions) ?? [];
+  return <Stack spacing={1} sx={{ my: 2 }}>
+    <Typography variant="h6">Certificate requests awaiting issuance</Typography>
+    {queue.isPending && <Typography role="status">Loading requests awaiting issuance…</Typography>}
+    {queue.isError && <Alert severity="warning">Requests awaiting issuance could not be loaded.</Alert>}
+    {queue.isSuccess && requests.length === 0 && <Typography>No requests awaiting issuance.</Typography>}
+    {requests.map(item => <Stack key={item.submissionId} direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+      <Typography sx={{ overflowWrap: 'anywhere' }}>{item.authorityId} · {item.profileId} · {new Date(item.createdAt).toLocaleString()} · {item.submissionId}</Typography>
+      <Button onClick={() => setSelected({ issuerCaId: item.authorityId, profileId: item.profileId, requestId: item.submissionId })}>Start issuance</Button>
+    </Stack>)}
+    {queue.hasNextPage && <Button sx={{ alignSelf: 'start' }} disabled={queue.isFetchingNextPage}
+      onClick={() => void queue.fetchNextPage()}>Load more requests awaiting issuance</Button>}
+    <OperationDialog operationId={selected ? 'credential.issue' : null} open={!!selected} initialValues={selected}
+      onClose={() => { setSelected(undefined); void queue.refetch(); }} onCompleted={() => void queue.refetch()} />
+  </Stack>;
+}
+
 /** Domain screen: one entity table, or a tab per entity for multi-entity areas. */
 export function EntityListPage({ navId, title, description, listings, initialAuthorityId }: Props) {
   const [tab, setTab] = useState(0);
@@ -317,6 +360,8 @@ export function EntityListPage({ navId, title, description, listings, initialAut
   return (
     <>
       <PageHeader title={title} description={description} />
+      {navId === 'requests' && <><GeneratedCsrAction /><OwnedGeneratedRequests /></>}
+      {navId === 'approvals' && <PendingGeneratedRequests />}
       {listings.length > 1 && (
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" allowScrollButtonsMobile>
           {listings.map((l, i) => (

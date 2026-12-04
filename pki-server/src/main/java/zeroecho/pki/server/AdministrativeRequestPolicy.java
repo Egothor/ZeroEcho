@@ -88,6 +88,11 @@ final class AdministrativeRequestPolicy {
 
     /* default */ Optional<String> profileCommitment(ServerOperationGateway.Request request) {
         if (!(request.operation() instanceof AdministrativeOperation.Signing signing)) { return Optional.empty(); }
+        if (signing.operation() instanceof PkiSigningOperation.IssueCredential issue
+                && issue.requestId().value().startsWith("gcsr:")) {
+            return Optional.of(realm.generatedCsrSubmissions().requireIssuance(issue.requestId().value(),
+                    issue.issuerCaId(), issue.profileId()).intent().commandCommitment());
+        }
         Optional<String> profile = switch(signing.operation()) {
             case PkiSigningOperation.CreateAuthority value -> Optional.of(value.profileId());
             case PkiSigningOperation.RenewCredential value -> credentialProfile(value.credentialId());
@@ -184,6 +189,17 @@ final class AdministrativeRequestPolicy {
         } else {
             AccessContext access=new AccessContext(new Principal("ADMIN_PRINCIPAL",admission.request().principalId()),
                     new Purpose(op.name()),Optional.empty(),Optional.empty());
+            if (op instanceof PkiSigningOperation.IssueCredential issue && issue.requestId().value().startsWith("gcsr:")) {
+                var bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(), issue.issuerCaId(), issue.profileId());
+                if (bound.hybridProof().isPresent()) {
+                    var parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
+                    bound.hybridProof().orElseThrow().approval(realm.session(), access, bound.command().request(), parsed);
+                } else {
+                    realm.session().semanticSigning().orElseThrow().validateEndEntity(access, bound.command().request(),
+                            realm.gateway().administrativeSigningEvidence(admission), CancellationSignal.NONE);
+                }
+                return;
+            }
             realm.session().signingCommands().orElseThrow().validate(op,access,
                     realm.gateway().administrativeSigningEvidence(admission),CancellationSignal.NONE);
         }

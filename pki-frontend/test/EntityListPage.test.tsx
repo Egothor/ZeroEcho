@@ -40,6 +40,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { DOMAIN_LISTINGS } from '@/app/domainListings';
 import type { OperationCatalogResponse } from '@/api/types';
 import type * as Operations from '@/api/operations';
+import { resetTransport, setTransport } from '@/api/transport';
 
 vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ field }: { field: { name: string } }) => <label>{field.name}<input /><small>{field.name === '__authorityId' ? 'A short hint' : 'A longer helper description that wraps over several lines without truncation'}</small></label> }));
 
@@ -57,7 +58,35 @@ vi.mock('@/api/operations', async (original) => ({
   executeOperation: execute,
 }));
 
-afterEach(() => { execute.mockClear(); });
+afterEach(() => { execute.mockClear(); resetTransport(); });
+
+it('links to an accepted generated CSR from the request list after returning to it', async () => {
+  discovery.data = { count: 0, operations: [] };
+  discovery.isError = false; discovery.isLoading = false;
+  setTransport(async ({ path }) => ({ status: 200, headers: {}, body: JSON.stringify(path.endsWith('/mine')
+    ? { requests: [{ requestId: 'request-vpn', profileId: 'vpn-client', createdAt: '2026-12-04T00:00:00Z' }] }
+    : { authorities: [] }) }));
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><MemoryRouter><Pages.EntityListPage navId="requests" title="Certificate requests"
+    listings={[DOMAIN_LISTINGS.requests![0]!]} /></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByRole('link', { name: /vpn-client.*request-vpn/ })).toHaveAttribute('href', '/requests/generated/request-vpn');
+  client.clear();
+});
+
+it('shows generated requests awaiting an operator on the approvals page', async () => {
+  discovery.data = { count: 0, operations: [] };
+  discovery.isError = false; discovery.isLoading = false;
+  setTransport(async ({ path }) => ({ status: 200, headers: {}, body: JSON.stringify(path.endsWith('/pending')
+    ? { submissions: [{ submissionId: 'gcsr:' + 'b'.repeat(64), authorityId: 'ca:1', profileId: 'vpn-client', createdAt: '2026-12-04T00:00:00Z' }] }
+    : {}) }));
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><MemoryRouter><Pages.EntityListPage navId="approvals" title="Approvals"
+    listings={[DOMAIN_LISTINGS.approvals![0]!]} /></MemoryRouter></QueryClientProvider>);
+  expect(await screen.findByText(/ca:1 · vpn-client/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Start issuance' }));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  client.clear();
+});
 
 it.each(['pending', 'failed', 'empty'])('does not expose certificate search when discovery is %s', (state) => {
   discovery.data = state === 'empty' ? { count: 0, operations: [] } : undefined;

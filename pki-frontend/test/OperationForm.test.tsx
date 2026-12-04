@@ -34,10 +34,12 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import * as Forms from '@/components/operation/OperationForm';
 import { operationSpec } from '@/api/operationCatalog';
 import { decodeProfileDocument } from '@/api/certificateProfileDocument';
+import { resetTransport, setTransport } from '@/api/transport';
+afterEach(resetTransport);
 vi.mock('@/hooks/useDerivedValues', () => ({ useDerivedValues: () => ({ values: {}, loading: false }) }));
 vi.mock('@/hooks/useSubjectInput', () => ({ useSubjectInput: () => ({ metadata: undefined, invalid: false, loading: false, error: null }) }));
 vi.mock('@/components/operation/OperationField', () => ({ OperationField: ({ field, value, onChange }: {
@@ -80,5 +82,49 @@ it('submits named certificate policy fields as a version-one profile document', 
     profileId: 'server-policy', profileVersion: 1, displayName: 'Služba',
     subjectAlternativeNames: { rules: [{ type: 'DNS_NAME', wildcardAllowed: true }] },
   });
+  client.clear();
+});
+
+it('accepts a pasted generated submission ID for issuance while retaining the imported CSR selector', () => {
+  setTransport(async () => ({ status: 403, headers: {}, body: '{}' }));
+  const submit = vi.fn();
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Forms.OperationForm spec={operationSpec('credential.issue')!}
+    initialValues={{ issuerCaId: 'ca:issuer', profileId: 'leaf' }} managedRequest onSubmit={submit} /></QueryClientProvider>);
+  expect(screen.getByLabelText('requestId')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Find a generated CSR' }));
+  const input = screen.getByLabelText(/Generated CSR submission ID/);
+  fireEvent.change(input, { target: { value: 'gcsr:invalid' } });
+  expect(screen.getByRole('button', { name: 'Submit request' })).toBeDisabled();
+  const requestId = 'gcsr:' + 'a'.repeat(64);
+  fireEvent.change(input, { target: { value: requestId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+  expect(submit.mock.calls[0]?.[0]).toMatchObject({ requestId, issuerCaId: 'ca:issuer', profileId: 'leaf' });
+  fireEvent.click(screen.getByRole('button', { name: 'Choose an imported CSR' }));
+  expect(screen.getByLabelText('requestId')).toHaveValue('');
+});
+
+it('offers generated submissions across profiles and uses the selected request’s bound profile', async () => {
+  const requestId = 'gcsr:' + 'b'.repeat(64);
+  const otherId = 'gcsr:' + 'c'.repeat(64);
+  setTransport(async ({ query }) => {
+    expect(query).toMatchObject({ authorityId: 'ca:issuer' });
+    return { status: 200, headers: {}, body: JSON.stringify({ result: { submissions: [
+      { submissionId: requestId, authorityId: 'ca:issuer', profileId: 'leaf', createdAt: '2026-12-04T00:00:00Z' },
+      { submissionId: otherId, authorityId: 'ca:issuer', profileId: 'other', createdAt: '2026-12-04T00:00:00Z' },
+    ] } }) };
+  });
+  const submit = vi.fn();
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><Forms.OperationForm spec={operationSpec('credential.issue')!}
+    initialValues={{ issuerCaId: 'ca:issuer', profileId: 'leaf' }} managedRequest onSubmit={submit} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Find a generated CSR' }));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Generated CSR requests' }));
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(otherId) }));
+  expect(screen.getByLabelText(/Generated CSR submission ID/)).toHaveValue(otherId);
+  expect(screen.getByRole('textbox', { name: 'Certificate profile' })).toHaveAttribute('readonly');
+  expect(screen.getByRole('textbox', { name: 'Certificate profile' })).toHaveValue('other');
+  fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
+  expect(submit.mock.calls[0]?.[0]).toMatchObject({ issuerCaId: 'ca:issuer', requestId: otherId, profileId: 'other' });
   client.clear();
 });

@@ -89,6 +89,24 @@ final class AdministrativeSigningPreparation {
                     return new Existing(receipt);
                 }
                 prepared = ((zeroecho.pki.api.issuance.CorrelatedIssuancePreparation.Prepared)correlated).prepared();
+            } else if (signing.operation() instanceof PkiSigningOperation.IssueCredential issue
+                    && issue.requestId().value().startsWith("gcsr:")) {
+                var bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(),
+                        issue.issuerCaId(), issue.profileId());
+                var evidence = realm.gateway().administrativeSigningEvidence(admission);
+                zeroecho.pki.api.issuance.CorrelatedIssuancePreparation correlated;
+                if (bound.hybridProof().isPresent()) {
+                    var parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
+                    var approval = bound.hybridProof().orElseThrow().approval(realm.session(), access,
+                            bound.command().request(), parsed);
+                    correlated = signingService.get().prepareSdk(access, bound.command(), parsed, approval, evidence, cancellation);
+                } else {
+                    correlated = signingService.get().prepareCorrelatedEndEntity(access, bound.command(), evidence, cancellation);
+                }
+                if (!(correlated instanceof zeroecho.pki.api.issuance.CorrelatedIssuancePreparation.Prepared candidate)) {
+                    throw new IllegalStateException("Generated CSR issuance already exists");
+                }
+                prepared = candidate.prepared();
             } else if(current.sdkProof().isPresent()) {
                 HybridSdkAdmissionService.Preparation input=sdkAdmission.preparation(current,request,current.envelope());
                 PkiSigningOperation operation=HybridSdkIssuerResolver.issue(request);

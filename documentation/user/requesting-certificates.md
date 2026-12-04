@@ -15,6 +15,27 @@ The three request operations you will use are:
 
 ## Before you start
 
+The web console can generate a request for a receiving CA and an eligible certificate
+profile. Open **Certificate requests → Create CSR**, choose the CA and profile,
+enter the subject and SANs, and select algorithm, signature and parameter values
+for every applicant role the form shows. Enter a strong export passphrase, then
+submit once.
+
+The result page shows the request ID, a CSR submission ID for the issuing operator,
+and password-encrypted private keys as copyable PEM text. Copy and save each key
+before leaving the page. A hybrid profile can require both a primary and an
+alternative key. The server generates and proves both keys during the same
+submission. It retains the public CSR and proofs.
+
+Reopen the same request result to check issuance. Once the certificate is issued,
+the result displays its certificate ID and exact issuer path. A configured public
+repository supplies links to the certificate and the path used for issuance.
+The key text is available only in the original result session. If a key is lost,
+report it from the request result. If issuance has already begun, contact the PKI
+operator to check its outcome and arrange revocation when appropriate.
+
+### External CSR generation
+
 Install OpenSSL and the `zeroecho` command-line distribution. Obtain the
 administrative API URL, your client PKCS#12 file (`me.p12` in these examples),
 and the server trust bundle (`server-trust.pem`) from your administrator. The

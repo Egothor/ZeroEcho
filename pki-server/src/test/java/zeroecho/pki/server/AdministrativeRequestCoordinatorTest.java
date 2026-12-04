@@ -33,6 +33,9 @@
  ******************************************************************************/
 package zeroecho.pki.server;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,6 +44,14 @@ import org.junit.jupiter.api.io.TempDir;
  * Exercises retained intent and actual signing across an offline approval and restart.
  */
 class AdministrativeRequestCoordinatorTest {
+    /** Validates the safe machine code returned to HTTP callers. */
+    @Test
+    void validationFailurePreservesOnlyAcceptedCodes() {
+        assertEquals("PROFILE_CHANGED", new AdministrativeRequestCoordinator.ValidationFailure("PROFILE_CHANGED").code());
+        assertEquals("ABC", new AdministrativeRequestCoordinator.ValidationFailure("ABC").code());
+        assertThrows(IllegalArgumentException.class, () -> new AdministrativeRequestCoordinator.ValidationFailure("invalid code"));
+    }
+
     /**
      * JUnit-managed isolated filesystem root, removed according to the configured cleanup policy.
      */
