@@ -98,10 +98,16 @@ public final class GeneratedCsrHybridProof {
             alternativeProof = alternativeProof.clone();
         }
 
-        /** @return an owned copy of the primary proof */
+        /**
+         * Copies the primary proof so callers cannot modify the retained evidence.
+         * @return an owned copy of the primary proof
+         */
         @Override public byte[] primaryProof() { return primaryProof.clone(); }
 
-        /** @return an owned copy of the alternative proof */
+        /**
+         * Copies the alternative proof so callers cannot modify the retained evidence.
+         * @return an owned copy of the alternative proof
+         */
         @Override public byte[] alternativeProof() { return alternativeProof.clone(); }
 
         /**
