@@ -34,28 +34,15 @@
 package zeroecho.ext.integrations.stegano;
 
 /**
- * Metadata that describes a steganographic method.
+ * Immutable descriptive metadata for a steganography method.
  *
- * <p>
- * Each instance carries both a short identifier and a more descriptive
- * technical name, together with a human-readable explanation of the embedding
- * approach. This record is typically used for discovery, logging, or user
- * interfaces that need to present details about available steganographic
- * techniques.
- * </p>
+ * <p>ZeroEcho methods supply all three strings. Use the CLI reference for
+ * command-line identifiers and the method's JavaDoc for carrier and payload limits.
+ * The record constructor preserves the supplied values without validation.
  *
- * <h2>Examples</h2> <pre>{@code
- * StegoMetadata meta = new StegoMetadata(
- *     "LSB",
- *     "Least Significant Bit Embedding",
- *     "Encodes hidden data into the least significant bits of pixel values"
- * );
- * }</pre>
- *
- * @param name        method identifier, for example {@code "LSB"} or
- *                    {@code "DCT"}
- * @param fullName    full technical name of the steganographic method
- * @param description short explanation of how the method works
+ * @param name short method identifier used by Java callers, for example {@code SEL-32}
+ * @param fullName human-readable technical name
+ * @param description summary of the embedding approach
  */
 public record StegoMetadata(String name, String fullName, String description) {
 }

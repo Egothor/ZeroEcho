@@ -1,59 +1,88 @@
 # Ext module
 
-The `ext` module (`module zeroecho.ext`) contains experimental integrations that
-sit outside the core library. Everything in this module should be treated as
-**provisional**: APIs may change without notice between releases.
-
-!!! warning "Experimental"
-    The `ext` module is **not** covered by the library's API stability guarantees.
-    Production use requires independent review of the specific component.
+The `ext` module (`module zeroecho.ext`) provides integration APIs outside the
+core cryptographic library. Components marked experimental carry the
+stability limitations stated in their JavaDoc.
 
 ## Steganography
 
-Package: `zeroecho.ext.integrations.stegano`
+The public package `zeroecho.ext.integrations.stegano` exposes the
+`SteganographyMethod` stream contract and four methods used by the
+[image steganography CLI](../reference/image-steganography.md#choose-a-method).
 
-### `LSBSteganographyMethod`
+| Java type | CLI method | Role |
+| --- | --- | --- |
+| `Sel32SteganographyMethod` | `sel-32` | Reversible grayscale embedding with in-raster recovery information |
+| `IdpvoSteganographyMethod` | `i-dpvo` | Reversible grayscale embedding using a private PNG recovery chunk |
+| `DwtDctSvdSteganographyMethod` | `w3` | Robust embedding for fixed 16-byte and 32-byte payloads |
+| `SpatialStcSteganographyMethod` | `spatial-stc` | Non-reversible RGB embedding with an exact `capacity(InputStream)` query |
 
-Embeds and extracts arbitrary payloads in raster images using the least-significant-bit
-(LSB) spatial technique.
+These implementations produce PNG through `embed(cover, ImageFormat.PNG, payload)`.
+They borrow their input streams and return independent, in-memory streams
+positioned at the first byte. The caller manages all streams. Calls may share
+an implementation instance when they use distinct input streams.
 
-| Property | Value |
-| --- | --- |
-| Technique | LSB, spatial domain, 1 bit per channel |
-| Framing | 4-byte big-endian length prefix, then raw payload bytes |
-| Capacity | width × height − 32 bits (the prefix consumes 32 pixels worth of LSBs) |
-| Output format | Lossless only (PNG, BMP). JPEG is rejected — lossy compression destroys the hidden bits. |
-| Colour output | Grayscale (identical R, G, B values). The cover image is converted to grayscale during embedding. |
+An unsupported output format raises `IllegalArgumentException`. A malformed
+carrier, unsupported input profile, insufficient capacity or stream failure is
+reported through `IOException`. For unsupported features identified as
+`UnsupportedCarrierProfileException`, use `getDiagnostic()` for an explanation
+suitable for user-facing errors.
+
+W3 uses a Java luminance transform and Reed–Solomon error correction.
+The v1 frame contains the payload, a four-byte CRC and twelve parity bytes.
+Embedding verifies extraction from its own PNG before returning it.
+
+The following example embeds a binary file in a supported RGB cover and
+extracts the payload. It uses fresh output paths.
 
 ```java
-import zeroecho.ext.integrations.stegano.LSBSteganographyMethod;
-import zeroecho.ext.integrations.stegano.SteganographyMethod;
-import zeroecho.ext.integrations.stegano.ImageFormat;
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import zeroecho.ext.integrations.stegano.ImageFormat;
+import zeroecho.ext.integrations.stegano.SpatialStcSteganographyMethod;
 
-SteganographyMethod method = new LSBSteganographyMethod();
+SpatialStcSteganographyMethod method = new SpatialStcSteganographyMethod();
+Path markedFile = Path.of("marked.png");
 
-// Embed
-try (InputStream cover  = Files.newInputStream(Path.of("cover.png"));
-     InputStream secret = new ByteArrayInputStream("hello".getBytes(StandardCharsets.UTF_8));
-     InputStream stego  = method.embed(cover, ImageFormat.PNG, secret)) {
-    Files.write(Path.of("stego.png"), stego.readAllBytes());
+try (InputStream cover = Files.newInputStream(Path.of("image.png"));
+     InputStream data = Files.newInputStream(Path.of("data.bin"));
+     InputStream marked = method.embed(cover, ImageFormat.PNG, data)) {
+    Files.copy(marked, markedFile);
 }
 
-// Extract
-try (InputStream stego   = Files.newInputStream(Path.of("stego.png"));
-     InputStream payload = method.extract(stego)) {
-    String recovered = new String(payload.readAllBytes(), StandardCharsets.UTF_8);
+try (InputStream marked = Files.newInputStream(markedFile);
+     InputStream payload = method.extract(marked)) {
+    Files.copy(payload, Path.of("recovered.bin"));
 }
 ```
 
-`embed` and `extract` throw `IOException` if the image cannot be decoded, the
-cover is too small to hold the payload, or the length prefix in the stego image
-is implausible.
+SEL-32 and I-DPVO additionally expose `recover(InputStream)`. The returned
+`Recovery` record supplies independent `image()` and `payload()` streams. The
+image stream encodes the original grayscale dimensions and sample values in
+a new PNG. Use `extract(InputStream)` when only the payload is needed.
+
+`LSBSteganographyMethod` remains an experimental Java API. It writes one bit
+per visited pixel using a 32-bit length header. The visited pixels become
+grayscale and the remainder is preserved by the embedding loop. The
+capacity is `floor((width × height - 32) / 8)` bytes once the header fits.
+Select a lossless output format such as PNG or BMP.
+
+### Carrier assessment
+
+`ImageCarrierAnalysis` offers three independent static operations over
+caller-owned input streams. It does not modify the source images.
+
+- `inspect(InputStream)` returns a `Structure` with the container inventory,
+  profile observations and findings.
+- `statistics(InputStream, Set<Statistic>)` returns the selected observations
+  for each decoded channel. Pass a nonempty selection.
+- `compare(InputStream, InputStream)` returns a `Comparison` with per-channel
+  and aggregate errors. The inputs must have equal dimensions and use the same
+  gray or RGB representation.
+
+The [carrier assessment reference](../reference/image-steganography.md#inspect-and-compare-carriers)
+describes the metrics, limits and interpretation.
 
 ## Covert JPEG EXIF channel
 

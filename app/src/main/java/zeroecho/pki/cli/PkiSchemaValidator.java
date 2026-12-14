@@ -66,9 +66,13 @@ final class PkiSchemaValidator {
     private static final AtomicReference<Map<String, List<RequiredField>>> SCHEMA =
             new AtomicReference<>();
 
-    private record RequiredField(String name, boolean required) {}
+    record RequiredField(String name, boolean required) {}
 
     private PkiSchemaValidator() {}
+
+    static Map<String, List<RequiredField>> operationFields() {
+        return loadSchema();
+    }
 
     /**
      * Validates that all required fields declared in the bundled schema are

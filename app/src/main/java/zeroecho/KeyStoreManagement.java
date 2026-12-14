@@ -209,11 +209,15 @@ public final class KeyStoreManagement {
      */
     public static int main(final String[] args, final Options dispatcherOptions, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
-        ZeroEchoSession session = new ZeroEchoSession();
         defineOptions(dispatcherOptions);
         CommandLineParser parser = new DefaultParser();
         CommandLine cmd = parser.parse(dispatcherOptions, args);
+        return execute(cmd, unlockProvider);
+    }
 
+    static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
+            throws ParseException, IOException, GeneralSecurityException {
+        ZeroEchoSession session = new ZeroEchoSession();
         KeyringUnlockProvider unlock = cmd.hasOption(KEYSTORE_PASSWORD_ENV_OPTION.getLongOpt())
                 ? KeyringUnlocks.environment(cmd.getOptionValue(KEYSTORE_PASSWORD_ENV_OPTION.getLongOpt()))
                 : unlockProvider;

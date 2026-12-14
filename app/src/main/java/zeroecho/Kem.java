@@ -276,11 +276,15 @@ public final class Kem { // NOPMD
     @SuppressWarnings({ "PMD.NcssCount", "PMD.CyclomaticComplexity", "PMD.NPathComplexity" })
     public static int main(String[] args, Options opts, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
-        ZeroEchoSession session = new ZeroEchoSession();
         defineOptions(opts);
         CommandLineParser parser = new DefaultParser();
         CommandLine cmd = parser.parse(opts, args);
+        return execute(cmd, unlockProvider);
+    }
 
+    static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
+            throws ParseException, IOException, GeneralSecurityException {
+        ZeroEchoSession session = new ZeroEchoSession();
         // Fast path: listing does not require any other arguments (keyring, mode, etc.)
         if (cmd.hasOption(OPT_LIST_KEMS.getLongOpt())) {
             listKems();
@@ -424,7 +428,7 @@ public final class Kem { // NOPMD
      *
      * @return populated {@link Options}
      */
-    private static Options defineOptions(Options opts) {
+    static Options defineOptions(Options opts) {
         // Mode group (not required up-front; validated after --list-kems short-circuit)
         OptionGroup mode = new OptionGroup();
         mode.addOption(OPT_ENCRYPT);

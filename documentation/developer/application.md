@@ -9,25 +9,31 @@ automation. For the exhaustive list of operations and options, see the
 
 ## Subcommand dispatch
 
-The process entry point is `zeroecho.ZeroEcho`. It inspects the first argument
-and dispatches to one of two families:
+The application distribution provides `bin/zeroecho` and the existing
+`bin/app` launcher. Both enter `zeroecho.ZeroEcho`. The app dispatches
+`guard`, `ksm`, `kem`, `covert`, and `tag` to existing handlers, using
+their Commons CLI option definitions for both help and parsing. The positional
+operation names translate to the corresponding existing operation options.
+Legacy selectors remain accepted.
 
-- If the first argument is `pki`, the remaining arguments are handed to the PKI
-  command family (`zeroecho.pki.cli.PkiCli`), which owns its own exit-code
-  contract.
-- Otherwise the top-level parser selects one of the keyring / cryptography
-  subcommands via mutually exclusive option flags: `-E`/`--kem`, `-G`/`--guard`,
-  `-K`/`--ksm` (key store management), `-C`/`--covert`, and `-T`/`--tag`.
+The `pki` family owns its output and status contract. Its local operation
+registry and bundled server schema supply offline help and discovery.
+The root handles process termination. Help is resolved before opening
+operational resources or initializing cryptographic providers.
 
-```text
-zeroecho pki <...>          # PKI command family (this page)
-zeroecho -K <...>           # key store management
-zeroecho -T <...>           # tag (signature / digest)
-zeroecho -E | -G | -C <...> # KEM, guard, covert
-```
+## The `zeroecho stegano` command family
 
-This page focuses on the `pki` family, which is the surface most integrations
-build on.
+The `zeroecho.stegano.cli` package in `app` owns argument parsing, result
+rendering and file publication. It dispatches `embed`, `extract` and supported
+capacity queries to the embedding APIs in `ext`. The `inspect`, `statistics`
+and `compare` commands delegate to `ImageCarrierAnalysis`. Command discovery
+and method profiles are available through `help`, `list` and `info`.
+
+The command dispatcher borrows stdin, stdout and stderr and returns the
+command status to the main application. Embed and extract support binary
+standard streams. Informational and analytical commands can emit JSON.
+The [image steganography reference](../reference/image-steganography.md)
+specifies the carrier profiles, output contracts and failure modes.
 
 ## The `zeroecho pki` utility
 

@@ -113,6 +113,31 @@ public final class CovertCommand {
     private CovertCommand() {
     }
 
+    private static final Option EMBED_OPTION = Option.builder().longOpt("embed").desc("Embed a payload into a JPEG").get();
+    private static final Option EXTRACT_OPTION = Option.builder().longOpt("extract").desc("Extract a payload from a JPEG").get();
+    private static final Option JPEG_OPTION = Option.builder().longOpt("jpeg").hasArg().argName("input.jpg")
+                .desc("Input JPEG file").required().get();
+    private static final Option PAYLOAD_OPTION = Option.builder().longOpt("payload").hasArg().argName("payload.dat")
+                .desc("Binary payload file to embed").get();
+    private static final Option OUTPUT_OPTION = Option.builder().longOpt("output").hasArg().argName("outputFile")
+                .desc("Output JPEG or payload file").required().get();
+    private static final Option SLOTS_OPTION = Option.builder().longOpt("slots").hasArgs().valueSeparator(';')
+                .argName("slot1;slot2;...")
+                .desc("Custom EXIF slots (e.g. Exif.UserComment:4096;Exif.Custom/tag=700,ascii,64,exif:1024)").get();
+
+    static void defineOptions(Options options) {
+        OptionGroup modeGroup = new OptionGroup();
+        modeGroup.addOption(EMBED_OPTION);
+        modeGroup.addOption(EXTRACT_OPTION);
+        modeGroup.setRequired(true);
+
+        options.addOptionGroup(modeGroup);
+        options.addOption(JPEG_OPTION);
+        options.addOption(PAYLOAD_OPTION);
+        options.addOption(OUTPUT_OPTION);
+        options.addOption(SLOTS_OPTION);
+    }
+
     /**
      * Entry point for command-line usage of the covert embedding and extraction
      * tool.
@@ -131,32 +156,13 @@ public final class CovertCommand {
      * @throws ParseException if the arguments are invalid or incomplete
      */
     public static int main(String[] args, Options options) throws ParseException {
-        final Option EMBED_OPTION = Option.builder().longOpt("embed").desc("Embed a payload into a JPEG").get();
-        final Option EXTRACT_OPTION = Option.builder().longOpt("extract").desc("Extract a payload from a JPEG").get();
-        final Option JPEG_OPTION = Option.builder().longOpt("jpeg").hasArg().argName("input.jpg")
-                .desc("Input JPEG file").required().get();
-        final Option PAYLOAD_OPTION = Option.builder().longOpt("payload").hasArg().argName("payload.dat")
-                .desc("Binary payload file to embed").get();
-        final Option OUTPUT_OPTION = Option.builder().longOpt("output").hasArg().argName("outputFile")
-                .desc("Output JPEG or payload file").required().get();
-        final Option SLOTS_OPTION = Option.builder().longOpt("slots").hasArgs().valueSeparator(';')
-                .argName("slot1;slot2;...")
-                .desc("Custom EXIF slots (e.g. Exif.UserComment:4096;Exif.Custom/tag=700,ascii,64,exif:1024)").get();
-
-        OptionGroup modeGroup = new OptionGroup();
-        modeGroup.addOption(EMBED_OPTION);
-        modeGroup.addOption(EXTRACT_OPTION);
-        modeGroup.setRequired(true);
-
-        options.addOptionGroup(modeGroup);
-        options.addOption(JPEG_OPTION);
-        options.addOption(PAYLOAD_OPTION);
-        options.addOption(OUTPUT_OPTION);
-        options.addOption(SLOTS_OPTION);
-
+        defineOptions(options);
         CommandLineParser parser = new DefaultParser();
         CommandLine cmd = parser.parse(options, args);
+        return execute(cmd);
+    }
 
+    static int execute(CommandLine cmd) throws ParseException {
         Path jpegPath = Path.of(cmd.getOptionValue("jpeg"));
 
         List<Slot> slots;

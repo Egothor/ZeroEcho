@@ -26,21 +26,22 @@ Build the distributions with the repository's Java 25 toolchain:
 ./gradlew :app:installDist :pki-server:installDist
 ```
 
-The application plugin emits the CLI launcher named `app`, not `zeroecho`.
-From the repository root, define the documentation's `zeroecho` shorthand and
-place the server launchers on `PATH`:
+The application distribution includes the canonical `zeroecho` launcher and the
+existing `app` launcher. From the repository root:
 
 ```bash
-zeroecho() { ./app/build/install/app/bin/app "$@"; }
-export PATH="$PWD/pki-server/build/install/zeroecho-pki-server/bin:$PATH"
-```
-
-Then:
-
-```bash
-zeroecho pki --help
+export PATH="$PWD/app/build/install/app/bin:$PWD/pki-server/build/install/zeroecho-pki-server/bin:$PATH"
+zeroecho
+zeroecho guard --help
+zeroecho pki
+zeroecho stegano list
 zeroecho-pki-server --help
 ```
+
+[The unified CLI reference](documentation/reference/cli-reference.md) covers the
+keyring, cryptography, PKI and image commands. The same application launcher
+provides [`zeroecho stegano`](documentation/reference/image-steganography.md)
+for image payloads and carrier assessment.
 
 Local mode opens one lifecycle-owned `PkiSession` and executes synchronously.
 It accepts individual typed operations or version-1 sequential plans. Remote

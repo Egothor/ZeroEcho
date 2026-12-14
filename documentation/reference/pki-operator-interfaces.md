@@ -10,7 +10,7 @@
 | External qualification | `./deploy/exercise-pki.sh` | HTTPS/protocol test client; its own keys/receipts only. |
 | Reusable host operator | `./deploy/pki-operator.sh` | Direct administrative mTLS, structured requests and named binary downloads. |
 | Interactive operator | `./deploy/pki-tui.sh` | Curses forms over the same Python transport/retained workflow. |
-| Java application | `app/build/install/app/bin/app pki` | Local store or remote API according to explicit options; [Java CLI contract](pki-cli.md). A `zeroecho` wrapper shown in generic CLI examples must refer to this distribution launcher in your installation. |
+| Java application | `app/build/install/app/bin/zeroecho pki` | Local store or remote API according to explicit options; [Java CLI contract](pki-cli.md). The installed `app` launcher remains compatible. |
 | Backend | `zeroecho-pki-server` in server distribution | Long-lived configured HTTPS runtime; not a client or interactive installer. |
 
 Build the app with `./gradlew :app:installDist --no-parallel`. Local/offline

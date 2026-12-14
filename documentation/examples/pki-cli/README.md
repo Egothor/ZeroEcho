@@ -16,8 +16,8 @@ Build the distribution from the repository root:
 ```
 
 All scripts require Bash, Python 3, OpenSSL and `sha256sum`. The generated launcher
-is `app/build/install/app/bin/app`; `zeroecho` in the general CLI guide denotes this
-same application. `ZE_HOME` can select another installed distribution.
+is `app/build/install/app/bin/zeroecho`. The examples retain the compatible
+`bin/app` launcher path. `ZE_HOME` can select another installed distribution.
 
 Set `ZEROECHO_KEYRING_PASSWORD` to a nonempty password using your secret-management
 mechanism, then run a script with a fresh, empty work directory:

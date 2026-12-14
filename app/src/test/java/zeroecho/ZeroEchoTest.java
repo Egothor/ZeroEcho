@@ -71,15 +71,15 @@ class ZeroEchoTest {
     }
 
     /**
-     * Checks the failure exit status when no command option is supplied.
+     * Checks successful command discovery when no arguments are supplied.
      *
      * @throws IOException if fixture setup, invocation, or cleanup fails
      */
     @Test
-    void testNoOptionReturnsOne() throws IOException {
-        System.out.println("testNoOptionReturnsOne");
+    void testNoOptionDisplaysHelp() throws IOException {
+        System.out.println("testNoOptionDisplaysHelp");
         int result = ZeroEcho.mainProcess(new String[] {});
-        assertEquals(1, result, "No options should return 1 (error/help)");
+        assertEquals(0, result, "An empty invocation should display help successfully");
         System.out.println("...ok");
     }
 

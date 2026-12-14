@@ -52,13 +52,12 @@ import zeroecho.pki.application.PkiOperationValue;
 import zeroecho.pki.application.PkiSession;
 import zeroecho.pki.application.LocalPkiSessionConfiguration;
 import zeroecho.pki.application.PkiSessionRuntimeDependencies;
+import zeroecho.sdk.util.BouncyCastleActivator;
 
 /**
  * Composition root for the synchronous {@code zeroecho pki} command family.
  */
-@SuppressWarnings({ "PMD.AvoidCatchingGenericException", "PMD.AvoidInstantiatingObjectsInLoops",
-        "PMD.AvoidReassigningLoopVariables", "PMD.CloseResource", "PMD.CyclomaticComplexity",
-        "PMD.DoNotUseThreads", "PMD.UseVarargs" })
+@SuppressWarnings({ "PMD.AvoidCatchingGenericException", "PMD.AvoidInstantiatingObjectsInLoops", "PMD.AvoidReassigningLoopVariables", "PMD.CloseResource", "PMD.CyclomaticComplexity", "PMD.DoNotUseThreads", "PMD.UseVarargs" })
 public final class PkiCli {
     private static final String EXPECTED_HEAD = "expectedHead";
 
@@ -79,8 +78,10 @@ public final class PkiCli {
     private static final java.util.regex.Pattern REMOTE_OPERATION_ID =
             java.util.regex.Pattern.compile("[a-z][a-z0-9]*(\\.[a-z0-9]+(?:-[a-z0-9]+)*)+");
     private static final java.time.Duration REMOTE_POLL_INTERVAL = java.time.Duration.ofMillis(100);
-    private static final RemoteExchangeFactory DEFAULT_EXCHANGE_FACTORY = target ->
-            JdkHttpExchange.open(target.baseUri(), PkiRemoteTls.createContext(target, System::getenv));
+    private static final RemoteExchangeFactory DEFAULT_EXCHANGE_FACTORY = target -> {
+        BouncyCastleActivator.init();
+        return JdkHttpExchange.open(target.baseUri(), PkiRemoteTls.createContext(target, System::getenv));
+    };
     private static final Set<String> BOOLEAN_ARGUMENT_VALUES = Set.of("requireApproval","distributionAcknowledged");
     private static final Set<String> SET_ARGUMENT_VALUES = Set.of("allowedAuthorityIds", "requiredSanDomains");
     private static final Map<String, String> OPERATION_ARGUMENT_NAMES = Map.ofEntries(
@@ -134,8 +135,10 @@ public final class PkiCli {
      * @throws NullPointerException if an argument container is {@code null}
      */
     public static int execute(String[] arguments, OutputStream output) {
-        return execute(arguments, output,
-                configuration -> PkiSession.openLocal(configuration, runtimeDependencies(configuration)),
+        return execute(arguments, output, configuration -> {
+            BouncyCastleActivator.init();
+            return PkiSession.openLocal(configuration, runtimeDependencies(configuration));
+        },
                 () -> Thread.currentThread().isInterrupted());
     }
 
@@ -195,6 +198,20 @@ public final class PkiCli {
         Objects.requireNonNull(cancellation, "cancellation");
         Objects.requireNonNull(remoteExchangeFactory, "remoteExchangeFactory");
         PkiOutputRenderer renderer = new PkiOutputRenderer();
+        if (arguments.length == 0) {
+            renderHelp(output);
+            return PkiExitCodes.SUCCESS;
+        }
+        String helpOperation = helpOperation(arguments);
+        if (helpOperation != null) {
+            if (helpOperation.isEmpty()) {
+                renderHelp(output);
+            } else if (!renderOperationHelp(helpOperation, output)) {
+                return renderFailure(renderer, requestedOutput(arguments), "INVALID_INVOCATION", "INVOCATION_INVALID",
+                        PkiExitCodes.INVALID_INVOCATION, output);
+            }
+            return PkiExitCodes.SUCCESS;
+        }
         Invocation invocation;
         try {
             invocation = parseInvocation(arguments);
@@ -517,97 +534,74 @@ public final class PkiCli {
                 + " command line.");
         writer.println("  --pending-wait <seconds>  bounded wait (default 3) for an asynchronously-signed");
         writer.println("                            operation to finish before a clean pending exit (code 7)");
+        Set<String> localOperations = new PkiOperationRegistry().names();
         writer.println("Operations (local typed registry):");
-        writer.println("  algorithm.binding.list --limit <1..1000> [--origin <origin>] [--role <role>]");
-        writer.println("  algorithm.binding.inspect --binding-id <id>");
-        writer.println("  algorithm.binding.validate [--binding-id <id> --binding-commitment <commitment>]");
-        writer.println("  configuration.validate");
-        writer.println("  profile.validate --profile-file <file>");
-        writer.println("  profile.register --profile-file <file>");
-        writer.println("  profile.inspect --profile-id <id> --profile-version <version>");
-        writer.println("  profile.list --profile-id <id>");
-        writer.println("  profile.activate --profile-id <id> --profile-version <version>");
-        writer.println("  ca.inspect --ca-id <id>");
-        writer.println("  ca.list --limit <1..1000>");
-        writer.println("  ca.create --format-id <id> --subject-ref <subject> --profile-id <id> --key-ref <ref>");
-        writer.println("  ca.transition --ca-id <id> --state <state> --reason <reason>");
-        writer.println("  request.inspect --request-id <id>");
-        writer.println("  request.import --format-id <id> --encoding DER --request-file <file>");
-        writer.println("  request.verify --request-id <id>");
-        writer.println("  credential.inspect --credential-id <id>");
-        writer.println("  credential.issue --issuer-ca-id <id> --request-id <id> --profile-id <id>");
-        writer.println("  credential.renew --credential-id <id>");
-        writer.println("  credential.replace --existing-credential-id <id> --request-id <id> --profile-id <id>");
-        writer.println("  credential.reissue --credential-id <id>");
-        writer.println("  ca.intermediate.create --format-id <id> --issuer-ca-id <id> --subject-ref <subject>");
-        writer.println("                         --profile-id <id> --key-ref <ref>");
-        writer.println("  ca.intermediate.issue --format-id <id> --issuer-ca-id <id> --subject-ca-id <id>"
-                + " --profile-id <id>");
-        writer.println("  ca.rollover --ca-id <id> [--issuer-ca-id <id>]");
-        writer.println("  ca.rotate --ca-id <id> [--new-key-ref <ref>] [--new-alternative-key-ref <ref>] [--primary-signature-algorithm-id <canonical>] [--alternative-signature-algorithm-id <canonical>] [--issuer-ca-id <id>] [--expected-head <JSON>]");
-        writer.println("  issuer.generation.inspect --issuer-id <id>");
-        writer.println("  issuer.path.inspect --path-id <id>");
-        writer.println("  issuer.path.list --issuer-id <id>");
-        writer.println("  issuer.path.register --ca-id <id> --issuer-id <id> --parent-path-id <id>");
-        writer.println("  Root cross-anchor activation requires an approved remote server request; local execution has no server approval context.");
-        writer.println("  issuer.path.select --ca-id <id> --issuer-id <id> --path-id <id> --reason <reason> [--expected-head <JSON>] [--transition-commitment <sha256>] [--distribution-acknowledged true]");
-        writer.println("  credential.revoke --credential-id <id> --reason <permanent-reason>");
-        writer.println("                    [--justification <operator-justification-or-ticket>]");
-        writer.println("  credential.hold --credential-id <id> [--justification <operator-justification-or-ticket>]");
-        writer.println("  credential.unhold --credential-id <id> [--justification <operator-justification-or-ticket>]");
-        writer.println("  revocation.inspect --credential-id <id>");
-        writer.println("  revocation.history --credential-id <id> --limit <1..1000>");
-        writer.println("  revocation.snapshot --limit <1..1000>");
-        writer.println("  status.inspect --status-object-id <id>");
-        writer.println("  status.generate --issuer-ca-id <id> --type <type> --format-id <id>");
-        writer.println("  inventory.status --issuer-ca-id <id> --limit <1..1000>");
-        writer.println("  publication.inspect --publication-id <id>");
-        writer.println("  publication.list --limit <1..1000>");
-        writer.println("  publication.register --publication-id <id> --source-type <type> --source-id <id>");
-        writer.println("                       --target-type <type> --target-id <id>");
-        writer.println("  publication.process --publication-id <id>");
-        writer.println("  publication.retry --publication-id <id>");
-        writer.println("  publication.reconcile --publication-id <id>");
-        writer.println("  profile.list-all | request.list --limit <1..1000> [--after <cursor>]");
-        writer.println("  credential.list --authority-id <id> --limit <1..1000> [--after <cursor>] (mandatory inventory; no search index needed)");
-        writer.println("  credential.search | issuer.generation.list --authority-id <id> --limit <1..1000> [--after <cursor>]");
-        writer.println("  Paged inventories also accept --after <cursor>.");
-        writer.println("  credential.confirmation.pending.list --authority-id <id> --cutoff-inclusive <ISO-8601>");
-        writer.println("      --limit <1..1000> [--profile-id <id>] [--after-exclusive <cursor>]");
-        writer.println("  credential.confirmation.challenge.issue --credential-id <id>");
-        writer.println("  credential.confirmation.proof.complete --credential-id <id> --expected-lifecycle-revision <number>");
-        writer.println("      --expected-lifecycle-record-commitment <value> --expected-challenge-record-commitment <value>");
-        writer.println("      --response <unpadded-base64url>");
-        writer.println("  credential.confirmation.pending.revoke --credential-id <id> [--justification <text>]");
-        writer.println("Remote operations (enrollment protocol endpoints — remote mode only):");
-        writer.println("  est.endpoint.register --label <label> --authority-id <id> --profile-id <id>");
-        writer.println("  est.endpoint.deregister --label <label>");
-        writer.println("  est.endpoint.inspect --label <label>");
-        writer.println("  est.endpoint.list --offset <n> --limit <1..1000>");
-        writer.println("  scep.endpoint.register --label <label> --authority-id <id> --profile-id <id>"
-                + " --challenge-password-hash <sha256hex>");
-        writer.println("  scep.endpoint.deregister --label <label>");
-        writer.println("  scep.endpoint.inspect --label <label>");
-        writer.println("  scep.endpoint.list --offset <n> --limit <1..1000>");
-        writer.println("  cmp.endpoint.register --label <label> --authority-id <id> --profile-id <id>"
-                + " --protection-policy SIGNATURE_BASED|SHARED_SECRET_MAC");
-        writer.println("  cmp.endpoint.deregister --label <label>");
-        writer.println("  cmp.endpoint.inspect --label <label>");
-        writer.println("  cmp.endpoint.list --offset <n> --limit <1..1000>");
-        writer.println("Remote operations (enrollment profiles — remote mode only):");
-        writer.println("  enrollment.profile.register --id <id> --display-name <name>"
-                + " --certificate-profile-id <id> --require-approval true|false");
-        writer.println("    [--allowed-authority-ids ca1,ca2,...] [--subject-dn-pattern <regex>]");
-        writer.println("    [--required-san-domains dom1,dom2,...]");
-        writer.println("  enrollment.profile.update --id <id> --display-name <name>"
-                + " --certificate-profile-id <id> --state ACTIVE|SUSPENDED --require-approval true|false");
-        writer.println("    [--allowed-authority-ids ca1,ca2,...] [--subject-dn-pattern <regex>]");
-        writer.println("    [--required-san-domains dom1,dom2,...]");
-        writer.println("  enrollment.profile.inspect --id <id>");
-        writer.println("  enrollment.profile.list --offset <n> --limit <1..1000>");
-        writer.println("  enrollment.profile.activate --id <id>");
-        writer.println("  enrollment.profile.suspend --id <id>");
+        localOperations.stream().sorted().forEach(name -> writer.println("  " + name));
+        writer.println("Additional remote operations (bundled server schema):");
+        PkiSchemaValidator.operationFields().keySet().stream()
+                .filter(name -> !localOperations.contains(name)).sorted()
+                .forEach(name -> writer.println("  " + name));
+        writer.println("Run zeroecho pki <operation> --help for its arguments.");
         writer.flush();
+    }
+
+    private static String helpOperation(String[] arguments) {
+        String operation = "";
+        boolean explicit = false;
+        for (int i = 0; i < arguments.length; i++) {
+            String argument = arguments[i];
+            if ("--help".equals(argument) || "-h".equals(argument)) {
+                explicit = true;
+            } else if (argument.startsWith("--")) {
+                i++;
+            } else if (operation.isEmpty()) {
+                operation = argument;
+            }
+        }
+        boolean bareOperation = arguments.length == 1 && !arguments[0].startsWith("-");
+        return explicit || bareOperation ? operation : null;
+    }
+
+    private static boolean renderOperationHelp(String operation, OutputStream output) {
+        boolean plan = RUN.equals(operation);
+        boolean local = plan || new PkiOperationRegistry().executable(operation);
+        Map<String, List<PkiSchemaValidator.RequiredField>> schema = PkiSchemaValidator.operationFields();
+        boolean remote = !plan && !PkiLocalCommand.COMPLETE.equals(operation)
+                && (local || schema.containsKey(operation));
+        if (!local && !remote) {
+            return false;
+        }
+        java.io.PrintWriter writer = new java.io.PrintWriter(output, false, java.nio.charset.StandardCharsets.UTF_8);
+        if (local) {
+            writer.println("Usage: zeroecho pki " + operation + (plan ? " <plan-file>" : "")
+                    + " --config <file> [--output human|json]" + (plan ? "" : " [arguments]"));
+        }
+        if (remote) {
+            writer.println("Usage: zeroecho pki " + operation
+                    + " --url <https-base-url> (--client-keystore <p12> | --client-cert <pem> --client-key <pem>)"
+                    + " [--output human|json] [arguments]");
+        }
+        if (PkiLocalCommand.INSPECT.equals(operation) || PkiLocalCommand.COMPLETE.equals(operation)) {
+            writer.println("  --operation-id <id> (required)");
+        } else {
+            for (PkiSchemaValidator.RequiredField field : schema.getOrDefault(operation, List.of())) {
+                String option = OPERATION_ARGUMENT_NAMES.entrySet().stream()
+                        .filter(entry -> entry.getValue().equals(field.name()))
+                        .map(Map.Entry::getKey).sorted().findFirst().orElse(null);
+                if (option != null) {
+                    writer.println("  " + option + " <value>" + (field.required() ? " (required)" : ""));
+                } else if (remote) {
+                    writer.println("  Remote argument " + field.name()
+                            + (field.required() ? " (required)" : ""));
+                }
+            }
+        }
+        if (remote && !PkiLocalCommand.INSPECT.equals(operation)) {
+            writer.println("Use --arg, --arg-int, --arg-bool or --arg-json for typed remote fields.");
+        }
+        writer.println("See zeroecho pki --help for connection and execution options.");
+        writer.flush();
+        return true;
     }
 
     private static PkiOutputMode requestedOutput(String[] arguments) {

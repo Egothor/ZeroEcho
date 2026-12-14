@@ -50,7 +50,6 @@ import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.cli.Option;
 import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
-import org.apache.commons.cli.help.HelpFormatter;
 
 import zeroecho.core.alg.digest.DigestSpec;
 import zeroecho.core.err.VerificationException;
@@ -175,22 +174,19 @@ public final class Tag { // NOPMD
      */
     public static int main(String[] args, Options root, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
-        ZeroEchoSession session = new ZeroEchoSession();
         Options opts = root;
-        opts.addOption(TYPE_OPT);
-        opts.addOption(MODE_OPT);
-        opts.addOption(ALG_OPT);
-        opts.addOption(KS_OPT);
-        opts.addOption(PRIV_OPT);
-        opts.addOption(PUB_OPT);
-        opts.addOption(IN_OPT);
-        opts.addOption(OUT_OPT);
+        defineOptions(opts);
 
         CommandLine cli = new DefaultParser().parse(opts, args);
+        return execute(cli, unlockProvider);
+    }
 
+    static int execute(CommandLine cli, KeyringUnlockProvider unlockProvider)
+            throws ParseException, IOException, GeneralSecurityException {
+        ZeroEchoSession session = new ZeroEchoSession();
         if (!has(cli, TYPE_OPT) || !has(cli, MODE_OPT) || !has(cli, ALG_OPT) || !has(cli, IN_OPT)
                 || !has(cli, OUT_OPT)) {
-            HelpFormatter.builder().get().printHelp("zeroecho -T [options]", "", opts, "", false);
+            System.err.println("Tag requires --type, --mode, --alg, --in and --out.");
             return 2;
         }
 
@@ -239,7 +235,7 @@ public final class Tag { // NOPMD
         try (InputStream in = tail.getStream(); OutputStream out = sink(outPath)) {
             in.transferTo(out);
         } catch (IOException verifyFail) {
-            System.out.println("ERROR: " + verifyFail.getMessage());
+            System.err.println("Tag output or verification failed.");
             if (verifyFail.getCause() instanceof VerificationException) {
                 try {
                     // remove the file if it is corrupted
@@ -252,6 +248,17 @@ public final class Tag { // NOPMD
         }
 
         return 0;
+    }
+
+    static void defineOptions(Options opts) {
+        opts.addOption(TYPE_OPT);
+        opts.addOption(MODE_OPT);
+        opts.addOption(ALG_OPT);
+        opts.addOption(KS_OPT);
+        opts.addOption(PRIV_OPT);
+        opts.addOption(PUB_OPT);
+        opts.addOption(IN_OPT);
+        opts.addOption(OUT_OPT);
     }
 
     // ---------- helpers ----------

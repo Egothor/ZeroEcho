@@ -123,6 +123,8 @@ body:has(.ze-home) .md-content__button { display: none; }
 .ze-path-end span { flex-shrink: 0; font-size: 17px; line-height: 1; }
 .ze-foundation { border-top: 1px solid var(--ze-line); }
 .ze-foundation-grid { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 35px; }
+.ze-foundation-grid > div:has(h3) { display: flex; flex-direction: column; }
+.md-typeset .ze-foundation-grid > div:has(h3) > p:last-child { margin-top: auto; }
 .md-typeset .ze-foundation h2 { font-size: 24px; line-height: 1.3; color: var(--ze-ink); margin-bottom: 9px; }
 .md-typeset .ze-foundation h3 { font-size: 15px; color: var(--ze-ink); margin-bottom: 7px; }
 .md-typeset .ze-foundation p { font-size: 13px; color: var(--ze-muted); }

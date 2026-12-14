@@ -36,11 +36,11 @@ The framework is designed to carry applications of very different sizes:
 - **Certificate authority** — the flagship application: a complete, API‑first CA
   for issuing and managing certificates at scale.
 - **Data hiding and content protection** — smaller utilities such as
-  steganography and covert channels, and content encryption, built on the same
-  primitives.
+  [image steganography and carrier assessment](../reference/image-steganography.md),
+  covert channels and content encryption.
 
-These are peers. A large application and a small utility both draw on the one
-framework. See the [Applications overview](../applications/index.md).
+See the [Applications overview](../applications/index.md) for the certificate
+authority and the focused utilities.
 
 ## Who should read what
 

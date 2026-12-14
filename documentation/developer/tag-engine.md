@@ -95,9 +95,11 @@ try (InputStream verified = engine.wrap(bodyWithoutTrailer)) {
 
 ## CLI integration
 
-The `zeroecho` CLI accepts a `-T <algorithm>` flag on streaming operations to
-attach or verify a tag trailer. The flag selects the algorithm registered with
-the session. See [Command-line application](application.md) for flag syntax.
+Use `zeroecho tag produce` to attach a trailer and `zeroecho tag verify` to
+verify one. Select the trailer type with `--type signature` or `--type digest`
+and the algorithm with `--alg`. The legacy selector `-T` or `--tag` still
+accepts `--mode produce` or `--mode verify`. For options and binary stream
+examples, see the [CLI reference](../reference/cli-reference.md).
 
 ## Thread safety
 

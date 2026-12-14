@@ -1,11 +1,8 @@
 # Applications
 
-Applications are built **on** the [framework](../developer/index.md). They add
-domain logic and interfaces, but they do not re‑implement cryptography — they
-draw on the shared algorithm suite, SDK, and primitives.
-
-They differ enormously in size. One is a full platform; others are focused
-utilities. They are peers: each is an application of the same framework.
+ZeroEcho applications range from a full certificate authority to focused
+command-line utilities. Applications that need cryptography use the shared
+algorithm suite and SDK from the [framework](../developer/index.md).
 
 ## The certificate authority (flagship)
 
@@ -26,20 +23,21 @@ Guides:
 
 ## Focused utilities
 
-The same framework is well suited to smaller, single‑purpose tools that build
-directly on its primitives — for example:
+The main `zeroecho` application also provides focused utilities for image
+processing, content protection and key management.
 
-- **Steganography and covert channels** — hiding data within other media (such as
-  least‑significant‑bit image steganography and image‑based covert channels).
+- **Image steganography and carrier assessment** — embed and extract opaque
+  binary payloads, inspect PNG and JPEG structure, or measure image changes
+  with [`zeroecho stegano`](../reference/image-steganography.md). The separate
+  [JPEG EXIF covert channel](../developer/ext-module.md#covert-jpeg-exif-channel)
+  uses metadata slots.
 - **Content protection** — authenticated encryption and packaging of arbitrary
   content, including post‑quantum key establishment for the content key.
 - **Key‑management tooling** — generating, storing, and using keys through the
   protected keyring and the SDK.
 
-These utilities are peers of the certificate authority: much smaller in scope,
-but built on the same foundation. If you are creating one, the
-[framework guide](../developer/index.md) and
-[Working with cryptography](../developer/cryptography.md) are the place to start.
+For application development, see the [framework guide](../developer/index.md)
+and [Working with cryptography](../developer/cryptography.md).
 
 !!! note "One framework, many shapes"
     Whether an application issues millions of certificates or hides a few bytes in

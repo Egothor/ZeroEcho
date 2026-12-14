@@ -134,17 +134,14 @@ public class LSBSteganographyMethod implements SteganographyMethod {
      * complete decoded image and encoded output are buffered; this is not a
      * constant-memory streaming image transform.</p>
      *
-     * @param inputImage   the source image stream to use as the cover image
-     * @param outputFormat the desired output format; must be lossless (for example,
-     *                     {@code PNG} or {@code BMP})
-     * @param message      the message stream to embed
-     * @return an {@code InputStream} containing the stego image encoded in
-     *         {@code outputFormat}
-     * @throws IOException              if an I/O error occurs, the carrier is too
-     *                                  small, or the message exceeds the carrier's
-     *                                  bounded capacity
-     * @throws IllegalArgumentException if {@code outputFormat} is unsupported for
-     *                                  this method (for example, {@code JPEG})
+     * @param inputImage caller-owned cover image stream accepted by ImageIO
+     * @param outputFormat PNG or BMP output with a compatible ImageIO writer
+     * @param message caller-owned opaque payload stream, possibly empty
+     * @return caller-owned memory stream of the encoded image, positioned at its first byte
+     * @throws IOException if reading, decoding or writing fails, the image cannot hold the length prefix,
+     *                     or the payload exceeds available capacity
+     * @throws IllegalArgumentException if the cover stream is null or JPEG output is requested
+     * @throws NullPointerException if the output format or payload stream is null
      */
     @Override
     public InputStream embed(InputStream inputImage, ImageFormat outputFormat, InputStream message) throws IOException {
@@ -208,12 +205,13 @@ public class LSBSteganographyMethod implements SteganographyMethod {
      * stream contains the extracted bytes; length consistency is not a message
      * authenticity check.</p>
      *
-     * @param inputImage the stego image stream that contains an embedded message
-     * @return an {@code InputStream} of the extracted message bytes
+     * @param inputImage caller-owned stream of a compatible LSB carrier
+     * @return caller-owned memory stream positioned at the first recovered payload byte
      * @throws EOFException if the carrier cannot contain the complete prefix or
      *                      declared payload
      * @throws IOException  if the image cannot be decoded or the embedded length
      *                      is negative or outside the carrier's bounded capacity
+     * @throws IllegalArgumentException if the image stream is null
      */
     @Override
     public InputStream extract(InputStream inputImage) throws IOException {

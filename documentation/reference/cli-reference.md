@@ -1,16 +1,76 @@
 # Command-line reference
 
-Examples use `zeroecho` as a shell shorthand for the built CLI. From the repository
-root, build and define it before running commands:
+Build the application on the repository's JDK 25 toolchain and add its installed
+launcher to your path.
 
 ```bash
-./gradlew :app:installDist
-zeroecho() { ./app/build/install/app/bin/app "$@"; }
+./gradlew :app:installDist :app:distZip
+export PATH="$PWD/app/build/install/app/bin:$PATH"
+zeroecho
+zeroecho guard --help
+zeroecho ksm --help
+zeroecho pki
+zeroecho pki credential.issue --help
+zeroecho stegano
+zeroecho stegano list
+zeroecho stegano info --method spatial-stc
 ```
 
-An installation may provide its own wrapper; the Gradle launcher is named `app`.
-The server distribution instead provides `zeroecho-pki-server` under
-`pki-server/build/install/zeroecho-pki-server/bin/`.
+The `app` launcher remains available in the same directory. Separate deployment
+launchers for PKI profile bootstrap and publisher secrets management also remain
+in the distribution. The server launcher is `zeroecho-pki-server`.
+
+## Command hierarchy
+
+A family or operation that needs more arguments displays help when invoked by
+name alone. Both `-h` and `--help` display help at the current level. Catalog
+commands such as `ksm list-algorithms`, `kem list-kems`, and `stegano list`
+execute with no extra options. The help routes run before provider, keyring
+and connection initialization.
+
+| Family | Positional operations | Legacy selector |
+| --- | --- | --- |
+| `guard` | `encrypt INPUT`, `decrypt INPUT` | `-G`, `--guard` |
+| `ksm` | `list-algorithms`, `list-aliases`, `generate` | `-K`, `--ksm` |
+| `kem` | `list-kems`, `encrypt INPUT`, `decrypt INPUT` | `-E`, `--kem` |
+| `covert` | `embed`, `extract` | `-C`, `--covert` |
+| `tag` | `produce`, `verify` | `-T`, `--tag` |
+| `pki` | Dotted operation IDs and local `run PLAN` | Positional |
+| `stegano` | `list`, `info`, `embed`, `extract`, `capacity`, `inspect`, `statistics`, `compare`, `help`, `version` | Positional |
+
+For the first four families, the positional operations correspond to the same
+named operation options with two leading dashes. Tag operations correspond to
+`--mode produce` and `--mode verify`. The existing argument options remain,
+including `--kem ID` after selecting the KEM family and `--type signature|digest`
+for Tag. The following examples show the canonical forms.
+
+```bash
+zeroecho guard encrypt --help
+zeroecho ksm list-algorithms
+zeroecho ksm list-aliases --keystore keys.txt
+zeroecho kem list-kems
+zeroecho covert embed --jpeg cover.jpg --payload data.bin --output marked.jpg
+zeroecho tag produce --type digest --alg SHA-256 --in data.bin --out tagged.bin
+zeroecho tag verify --type digest --alg SHA-256 --in tagged.bin --out recovered.bin
+```
+
+Canonical commands return the selected family's exit status and keep binary
+or JSON output free of a launcher status footer. Legacy text invocations for
+the first five families retain the historical `OK` or `ERR` footer when an
+operation runs. The launcher propagates failure statuses to the shell.
+Tag binary stdout is available with `--out -`. An I/O failure in the legacy
+cryptography dispatcher retains status `-1` in the Java API, represented as
+255 on POSIX. PKI and steganography keep their own status tables.
+
+## Image steganography and carrier assessment
+
+Run `zeroecho stegano list` to discover the embedding methods and
+`zeroecho stegano embed --help` for command syntax. The
+[image steganography reference](image-steganography.md) covers the four
+methods, carrier preservation, executable examples, analysis commands,
+binary streams and exit codes.
+
+## PKI command family
 
 The [CLI configuration and execution guide](pki-cli.md) provides detailed
 configuration, structured-argument and recovery examples. The
@@ -53,7 +113,7 @@ zeroecho pki <operation.id> --url <https-base-url>
 | --- | --- | --- |
 | `--output human\|json` | both | Output rendering. Defaults to `human`. |
 | `--pending-wait <seconds>` | remote submission only | Bounded wait (default `3`, range `0`–`3600`) for an asynchronously-signed operation to finish before a pending exit (code `7`). Invalid locally and for explicit remote inspection. |
-| `--help`, `-h` | both | Print usage and the local operation catalog. |
+| `--help`, `-h` | both | Print family help or the arguments of the named operation. |
 
 ## Local mode
 

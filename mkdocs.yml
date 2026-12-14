@@ -198,6 +198,7 @@ nav:
       - Java API documentation: developer/javadoc.md
       - reference/admin-api.md
       - reference/cli-reference.md
+      - reference/image-steganography.md
       - reference/configuration-reference.md
       - reference/bc-migration.md
       - reference/certificate-profile-schema.md

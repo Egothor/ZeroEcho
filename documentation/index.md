@@ -54,8 +54,16 @@ hide:
 <section class="ze-section ze-foundation" aria-labelledby="ze-foundation-title">
   <div class="ze-inner ze-foundation-grid">
     <div><h2 id="ze-foundation-title">One foundation.<br>More than one application.</h2><p>ZeroEcho starts with a cryptographic library. Applications build on it, from small utilities to a full certificate authority.</p></div>
-    <div><h3>Certificate authority</h3><p>Authorities, profiles, issuance, revocation, CRL/OCSP, ACME, approvals and audit evidence.</p><p><a href="applications/index.html">Explore the applications →</a></p></div>
-    <div><h3>Content protection</h3><p>Authenticated content encryption, steganography and covert channels use the same underlying framework.</p><p><a href="developer/ext-module.html">Explore the extensions →</a></p></div>
+    <div>
+      <h3>Certificate authority</h3>
+      <p>Issue and revoke X.509 certificates with configurable profiles and ACME enrollment. Publish revocation status through CRLs and OCSP, and manage issuer generations, approvals and audit records.</p>
+      <p><a href="applications/index.html">Explore the applications →</a></p>
+    </div>
+    <div>
+      <h3>Command-line tools</h3>
+      <p>Encrypt and decrypt content, manage keys, work with signatures and digests, and run PKI operations. The CLI also supports JPEG EXIF covert channels, image steganography and carrier analysis.</p>
+      <p><a href="reference/cli-reference.html">CLI reference →</a></p>
+    </div>
   </div>
 </section>
 

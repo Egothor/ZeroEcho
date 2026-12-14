@@ -53,6 +53,14 @@ application {
     mainClass = 'zeroecho.ZeroEcho'
 }
 
+// Keep the installed app launcher for existing scripts and ship the canonical name alongside it.
+def zeroEchoScripts = tasks.register('zeroEchoScripts', CreateStartScripts) {
+    applicationName = 'zeroecho'
+    mainClass = application.mainClass
+    outputDir = layout.buildDirectory.dir('zeroecho-scripts').get().asFile
+    classpath = tasks.named('startScripts').get().classpath
+}
+
 // Bundle the generated operation parameter schema as a CLI classpath resource.
 tasks.named('processResources') {
     dependsOn(':pki-server:generateSchema')
@@ -99,6 +107,10 @@ def publisherSecretsScripts = tasks.register('publisherSecretsScripts', CreateSt
 distributions {
     main {
         contents {
+            from(zeroEchoScripts) {
+                into 'bin'
+                filePermissions { unix('rwxr-xr-x') }
+            }
             from(profileBootstrapScripts) {
                 into 'bin'
                 filePermissions { unix('rwxr-xr-x') }

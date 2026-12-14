@@ -51,10 +51,10 @@ by nothing.
 | Module | JPMS name | Responsibility | Depends on | Notable exports |
 | --- | --- | --- | --- | --- |
 | `lib` | `zeroecho.lib` | Cryptographic core, the `zeroecho.pkix` PKIX API, the encrypted keyring, and core SPIs. The concrete cryptographic toolkit is confined here behind a service seam. | (platform: nothing) | `zeroecho.pkix`, `zeroecho.pkix.cert`/`csr`/`crl`/`ocsp`/`sign`/`spi`, `zeroecho.core.storage`, `zeroecho.core.spi`, `zeroecho.sdk*` |
-| `ext` | `zeroecho.ext` | Supporting utilities — content export and covert/steganographic integrations. Not on the PKI issuance path. | `zeroecho.lib` (transitive) | `zeroecho.ext.integrations.covert.jpeg` |
+| `ext` | `zeroecho.ext` | Supporting utilities — content export and covert/steganographic integrations. Not on the PKI issuance path. | `zeroecho.lib` (transitive) | `zeroecho.ext.integrations.covert.jpeg`, `zeroecho.ext.integrations.stegano` |
 | `pki` | `zeroecho.pki` | The PKI domain and application layer (authorities, profiles, issuance, revocation, status, publication), the extension-point SPIs, and the default filesystem persistence and signing backends. | `zeroecho.lib` (transitive) | `zeroecho.pki.api.*`, `zeroecho.pki.application`, `zeroecho.pki.spi`, `zeroecho.pki.spi.store`/`crypto`/`publish`/`audit` |
 | `pki-server` | `zeroecho.pki.server` | The long-lived HTTPS server and administrative JSON API over the PKI domain, plus exported ACME, TLS/trust and CT extension contracts. | `zeroecho.pki` (transitive), `zeroecho.lib` | `zeroecho.pki.server.spi.v2`, `zeroecho.pki.server.ct` |
-| `app` | `zeroecho.app` | The single-process `zeroecho` command-line application, including the `zeroecho pki` utility. Runnable; exposes no API. | `zeroecho.lib`, `zeroecho.ext`, `zeroecho.pki` | (none — terminal application) |
+| `app` | `zeroecho.app` | The single-process `zeroecho` command-line application, including the `zeroecho pki` and `zeroecho stegano` command families. Runnable; exposes no API. | `zeroecho.lib`, `zeroecho.ext`, `zeroecho.pki` | (none — terminal application) |
 | `pki-frontend` | *(not a JPMS module)* | The administrator web console: a descriptor-driven single-page application over the `pki-server` admin API. React + MUI, built with Vite/TypeScript, shipped as static assets. | `pki-server` admin API (over HTTPS) | (static bundle) |
 | `samples` | *(test-only)* | Runnable examples and demonstration tests that exercise the public API. | `zeroecho.lib` | (examples) |
 

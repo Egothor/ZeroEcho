@@ -1,5 +1,8 @@
 # PKI CLI configuration and remote execution
 
+Run `zeroecho pki` to list modes and operations. Use a dotted operation and
+`--help` for its arguments, for example `zeroecho pki credential.issue --help`.
+
 For opt-in remote backups, the JSON CLI supports reservation, export preparation,
 verification, restore staging, status and acknowledgement. Archive upload/download
 requires the administration console or the dedicated binary HTTP routes described

@@ -34,37 +34,14 @@
 package zeroecho.ext.integrations.stegano;
 
 /**
- * Enumeration of image formats supported for steganographic processing.
- *
- * <p>
- * These formats are chosen because they provide predictable binary layouts and
- * are commonly used in practical steganographic embedding and extraction.
- * </p>
+ * Image containers named by the steganography API.
+ * Each {@link SteganographyMethod} defines its accepted input profiles and output formats.
  */
 public enum ImageFormat {
-    /**
-     * Portable Network Graphics format.
-     * <p>
-     * PNG uses lossless compression, which makes it suitable for precise bit-level
-     * embedding without introducing distortion into the carrier image.
-     * </p>
-     */
+    /** Portable Network Graphics. The four bounded production methods use PNG output. */
     PNG,
-    /**
-     * Bitmap format.
-     * <p>
-     * BMP is an uncompressed raster format. Its simple and direct structure makes
-     * it reliable for low-level manipulation during steganographic processing.
-     * </p>
-     */
+    /** Windows bitmap output supported by the experimental LSB method. */
     BMP,
-    /**
-     * Joint Photographic Experts Group format.
-     * <p>
-     * JPEG is a lossy format based on DCT (Discrete Cosine Transform) blocks.
-     * Steganographic methods for JPEG must work safely within the compression
-     * domain to preserve image integrity while embedding data.
-     * </p>
-     */
+    /** JPEG input for the robust DWT-DCT-SVD method and for carrier assessment. */
     JPEG
 }

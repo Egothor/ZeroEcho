@@ -32,8 +32,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  ******************************************************************************/
 /**
- * ZeroEcho application: the single-process {@code zeroecho} CLI (keyring tooling
- * and the {@code pki} command family). Terminal module; exposes no API.
+ * ZeroEcho application: the single-process {@code zeroecho} CLI (keyring tooling, PKI
+ * and image steganography). Terminal module; exposes no API.
  */
 module zeroecho.app {
     requires zeroecho.lib;

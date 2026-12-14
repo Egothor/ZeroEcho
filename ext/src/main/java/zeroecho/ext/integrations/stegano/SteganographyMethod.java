@@ -37,73 +37,42 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Contract for stream-based steganographic methods.
+ * Embeds and extracts opaque binary payloads in image carriers.
  *
- * <p>
- * Implementations of this interface provide algorithms to hide and recover
- * messages in digital images. Streams are used for both image data and message
- * payloads to support large files and efficient, pipeline-friendly processing.
- * </p>
- *
- * <p>
- * A typical implementation will consume an input image stream, apply an
- * embedding or extraction algorithm, and return a new stream without requiring
- * the entire image to reside in memory.
- * </p>
+ * <p>Choose an implementation using its supported image profiles, payload sizes
+ * and transformation limits. ZeroEcho implementations borrow the input streams
+ * and return independent, caller-owned streams. A streaming interface permits
+ * I/O composition. Buffering and resource bounds depend on the implementation.
  */
 public interface SteganographyMethod {
 
     /**
-     * Embeds a message into a source image and produces a new image in the
-     * requested format.
+     * Encodes a new marked image from the cover and the payload.
      *
-     * <p>
-     * The caller provides an input image, a message stream, and specifies the
-     * desired output format. The implementation applies its embedding algorithm and
-     * returns an {@link InputStream} representing the new image.
-     * </p>
-     *
-     * @param inputImage   the source image stream; format may vary depending on
-     *                     implementation capabilities
-     * @param outputFormat the desired format for the resulting image; must be
-     *                     supported and generally lossless (for example,
-     *                     {@link ImageFormat#PNG})
-     * @param message      the stream containing the message to be embedded in the
-     *                     image
-     * @return an input stream of the new image containing the embedded message,
-     *         encoded in the requested format
-     * @throws IOException              if an I/O error occurs while reading or
-     *                                  writing streams
-     * @throws IllegalArgumentException if the specified output format is not
-     *                                  supported by this method
+     * @param inputImage nonnull stream of a supported cover image, positioned at the image start
+     * @param outputFormat nonnull container format supported by the implementation
+     * @param message nonnull stream of the opaque payload bytes
+     * @return the encoded marked image, positioned at its first byte
+     * @throws IOException if a stream fails, the image is malformed or unsupported,
+     *                     or the payload cannot be embedded within the method's limits
+     * @throws IllegalArgumentException if the output format is unsupported
      */
     InputStream embed(InputStream inputImage, ImageFormat outputFormat, InputStream message) throws IOException;
 
     /**
-     * Extracts a hidden message from an image.
+     * Reads the payload from a carrier marked with this method.
      *
-     * <p>
-     * The caller supplies an image stream that contains an embedded message. The
-     * implementation applies its extraction algorithm and returns the recovered
-     * message as a new stream.
-     * </p>
-     *
-     * @param inputImage the image stream containing an embedded message; must be in
-     *                   a format compatible with this method
-     * @return an input stream of the extracted message data
-     * @throws IOException if an I/O error occurs while reading or writing streams
+     * @param inputImage nonnull stream of a supported marked image, positioned at the image start
+     * @return the recovered opaque payload, positioned at its first byte
+     * @throws IOException if reading fails, the carrier is malformed or unsupported,
+     *                     or the implementation cannot recover a valid payload
      */
     InputStream extract(InputStream inputImage) throws IOException;
 
     /**
-     * Returns metadata describing this steganographic method.
+     * Identifies the method for presentation or use by a caller.
      *
-     * <p>
-     * The metadata includes a short identifier, a descriptive name, and a textual
-     * explanation of the embedding technique.
-     * </p>
-     *
-     * @return the metadata object associated with this steganographic method
+     * @return the method's nonnull identifier, technical name and descriptive text
      */
     StegoMetadata getMetadata();
 }
