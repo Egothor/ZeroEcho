@@ -52,6 +52,7 @@ services:
       args:
         ZEROECHO_BUILD_VERSION: "${ZEROECHO_BUILD_VERSION:-0.0.0-LOCAL}"
     image: "${ZEROECHO_PKI_SERVER_IMAGE:-zeroecho/pki-server:latest}"
+    pull_policy: "${ZEROECHO_IMAGE_PULL_POLICY:-missing}"
     restart: unless-stopped
     # No published ports: only nginx (same private network) reaches the admin
     # listener. Expose is documentation-only.
@@ -79,14 +80,20 @@ services:
         source: ${ZEROECHO_SERVER_CONFIG_FILE:?path to server-config.json}
         target: /etc/zeroecho/server-config.json
         read_only: true
+        bind:
+          selinux: z
       - type: bind
         source: ${ZEROECHO_PROFILE_BOOTSTRAP_CONFIG_FILE:?path to local profile-bootstrap.json}
         target: /etc/zeroecho/profile-bootstrap.json
         read_only: true
+        bind:
+          selinux: z
       - type: bind
         source: ${ZEROECHO_PROFILES_HOST_DIR:?path to certificate-profiles dir}
         target: /etc/zeroecho/profiles
         read_only: true
+        bind:
+          selinux: z
       # Read-only TLS material referenced by server-config.json (paths inside the
       # config must resolve under the container working dir /var/lib/zeroecho, so
       # reference them as e.g. "tls/server-identity.p12"; mount them here).
@@ -94,11 +101,15 @@ services:
         source: ${ZEROECHO_TLS_HOST_DIR:?path to pki-server TLS material dir}
         target: /var/lib/zeroecho/tls
         read_only: true
+        bind:
+          selinux: z
       # Read-only health-probe client identity (for the container HEALTHCHECK).
       - type: bind
         source: ${ZEROECHO_HEALTH_HOST_DIR:?path to health-probe client identity dir}
         target: /etc/zeroecho/health
         read_only: true
+        bind:
+          selinux: z
       # Persistent state. Store and keyring are SEPARATE volumes on purpose.
       - "${ZEROECHO_STORE_SOURCE:-store}:/var/lib/zeroecho/store-container:rw${ZEROECHO_SELINUX_SUFFIX:-}"
       - "${ZEROECHO_KEYRING_SOURCE:-keyring}:/var/lib/zeroecho/keyring:rw${ZEROECHO_SELINUX_SUFFIX:-}"
@@ -136,6 +147,7 @@ services:
       args:
         ZEROECHO_BUILD_VERSION: "${ZEROECHO_BUILD_VERSION:-0.0.0-LOCAL}"
     image: "${ZEROECHO_PKI_NGINX_IMAGE:-zeroecho/pki-nginx:latest}"
+    pull_policy: "${ZEROECHO_IMAGE_PULL_POLICY:-missing}"
     restart: unless-stopped
     depends_on:
       pki-server:
@@ -154,14 +166,20 @@ services:
         source: ${NGINX_EDGE_TLS_DIR:?edge TLS dir (edge.crt, edge.key)}
         target: /etc/nginx/tls/edge
         read_only: true
+        bind:
+          selinux: z
       - type: bind
         source: ${NGINX_ADMIN_TRUST_DIR:?admin client trust dir (admin-ca-bundle.pem)}
         target: /etc/nginx/tls/admin-trust
         read_only: true
+        bind:
+          selinux: z
       - type: bind
         source: ${NGINX_UPSTREAM_TLS_DIR:?upstream mTLS dir (proxy-client.crt/.key, pki-server-ca.pem)}
         target: /etc/nginx/tls/upstream
         read_only: true
+        bind:
+          selinux: z
     networks:
       - pki
     healthcheck:

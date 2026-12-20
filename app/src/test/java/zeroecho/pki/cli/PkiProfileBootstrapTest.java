@@ -135,6 +135,7 @@ class PkiProfileBootstrapTest {
         Files.writeString(profiles.resolve("z-invalid.json"), "sensitive-invalid-profile");
         Result result = invoke(configuration, profiles);
         assertEquals(4, result.code());
+        assertTrue(result.diagnostics().contains("decoding profile z-invalid.json: Invalid certificate profile document"));
         assertFalse(result.diagnostics().contains("sensitive-invalid-profile"));
         try (PkiSession session = open(configuration)) {
             assertEquals(new PkiOperationValue.IntegerValue(3), completed(session,
@@ -159,7 +160,10 @@ class PkiProfileBootstrapTest {
         assertEquals("missing-binding", CertificateProfileDocumentCodec.parse(
                 invalid.getBytes(StandardCharsets.UTF_8)).profileId());
         Files.writeString(profiles.resolve("profile.json"), invalid);
-        assertEquals(8, invoke(configuration, profiles).code());
+        Result result = invoke(configuration, profiles);
+        assertEquals(8, result.code());
+        assertTrue(result.diagnostics().contains("processing profile profile.json: profile.register failed:"), result.diagnostics());
+        assertFalse(result.diagnostics().contains("unavailable-test-binding"), result.diagnostics());
         try (PkiSession session = open(configuration)) {
             assertEquals(new PkiOperationValue.IntegerValue(0), completed(session,
                     new PkiOperation.ListProfileVersions("missing-binding")).fields().get("count"));
@@ -177,7 +181,9 @@ class PkiProfileBootstrapTest {
         Path profiles = Files.createDirectory(directory.resolve("profiles"));
         Files.write(profiles.resolve("profile.json"), profile("locked", 1));
         try (PkiSession session = open(configuration)) {
-            assertEquals(8, invoke(configuration, profiles).code());
+            Result result = invoke(configuration, profiles);
+            assertEquals(8, result.code());
+            assertTrue(result.diagnostics().contains("STORE_ALREADY_OPEN"), result.diagnostics());
             assertEquals(new PkiOperationValue.IntegerValue(0), completed(session,
                     new PkiOperation.ListProfileVersions("locked")).fields().get("count"));
         }
@@ -213,17 +219,47 @@ class PkiProfileBootstrapTest {
     void rejectsMissingConfigWrongStoreAndOversizedProfile() throws Exception {
         Path configuration = configuration();
         Path profiles = Files.createDirectory(directory.resolve("profiles"));
-        assertEquals(3, invoke(directory.resolve("absent.json"), profiles).code());
+        Result missing = invoke(directory.resolve("absent.json"), profiles);
+        assertEquals(3, missing.code());
+        assertTrue(missing.diagnostics().contains("File or directory does not exist:"), missing.diagnostics());
+        assertTrue(missing.diagnostics().contains("absent.json"), missing.diagnostics());
         String original = Files.readString(configuration);
         Files.writeString(configuration, original.replace("/store\"", "/other-store\""));
-        assertEquals(3, invoke(configuration, profiles).code());
+        Result wrongStore = invoke(configuration, profiles);
+        assertEquals(3, wrongStore.code());
+        assertTrue(wrongStore.diagnostics().contains("Bootstrap store.properties.root must match --store-dir"), wrongStore.diagnostics());
+        Files.writeString(configuration, original.replace(directory.resolve("store").toString().replace("\\", "/"), " "));
+        Result blankStore = invoke(configuration, profiles);
+        assertEquals(3, blankStore.code());
+        assertTrue(blankStore.diagnostics().contains("Bootstrap store.properties.root is required"), blankStore.diagnostics());
         Files.writeString(configuration, original);
         Files.write(profiles.resolve("large.json"), new byte[262_145]);
-        assertEquals(4, invoke(configuration, profiles).code());
+        Result oversized = invoke(configuration, profiles);
+        assertEquals(4, oversized.code());
+        assertTrue(oversized.diagnostics().contains("reading profile large.json: Input must be a regular file within the permitted size limit"), oversized.diagnostics());
         try (PkiSession session = open(configuration)) {
             assertTrue(completed(session, new PkiOperation.ListProfileVersions("absent")).fields().containsKey("count"));
         }
         assertEquals(2, PkiProfileBootstrap.execute(new String[] {"--config"}, System.err));
+    }
+
+    /** Reports an unwritable store parent without disclosing configuration contents or changing exit status. */
+    @Test
+    void inaccessibleStoreReportsFilesystemReason() throws Exception {
+        Path configuration = configuration();
+        Path profiles = Files.createDirectory(directory.resolve("profiles"));
+        assumeTrue(Files.getFileStore(directory).supportsFileAttributeView("posix"));
+        java.util.Set<java.nio.file.attribute.PosixFilePermission> original = Files.getPosixFilePermissions(directory);
+        try {
+            Files.setPosixFilePermissions(directory, java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+            assumeTrue(!Files.isWritable(directory));
+            Result result = invoke(configuration, profiles);
+            assertEquals(8, result.code());
+            assertTrue(result.diagnostics().contains("opening local store or audit sink"), result.diagnostics());
+            assertTrue(result.diagnostics().contains("Permission denied:"), result.diagnostics());
+        } finally {
+            Files.setPosixFilePermissions(directory, original);
+        }
     }
 
     private Path configuration() throws Exception {

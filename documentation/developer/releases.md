@@ -119,3 +119,11 @@ gh variable delete ZEROECHO_PUBLISH_RELEASE_IMAGES
 Distribution users choose a matching published pair in the
 [container installation guide](../deployment/containers.md). Verify access to
 both packages and record the two immutable digests before announcing a release.
+
+
+The workflow attaches OCI source, exact revision, product version, build time,
+binary license, vendor, image-specific description and revision-pinned
+documentation metadata. The server and nginx images each include their own
+runtime reference and binary license. The OCI source metadata links GHCR packages to the repository. The repository
+README includes a container package table linking directly to the individual
+image references. The workflow summary also links to the revision-specific guides.

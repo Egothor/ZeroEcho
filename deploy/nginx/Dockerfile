@@ -77,6 +77,18 @@ RUN npm run build   # emits ./dist (hashed assets under dist/assets, index.html)
 # Stage 2: runtime nginx with njs.
 ###############################################################################
 FROM ${NGINX_IMAGE} AS runtime-base
+ARG ZEROECHO_BUILD_VERSION=0.0.0-LOCAL
+ARG NGINX_IMAGE
+LABEL org.opencontainers.image.title="ZeroEcho PKI Web Console" \
+      org.opencontainers.image.description="ZeroEcho PKI administration console and nginx mutual-TLS proxy. Publishes HTTPS 8443 and HTTP 80; requires edge TLS, administrator trust and upstream TLS mounts, plus the matching zeroecho-pki-server image. This product includes software developed by the Egothor project." \
+      org.opencontainers.image.source="https://github.com/Egothor/ZeroEcho" \
+      org.opencontainers.image.documentation="https://github.com/Egothor/ZeroEcho/blob/main/documentation/deployment/image-nginx.md" \
+      org.opencontainers.image.url="https://www.egothor.org/ZeroEcho/" \
+      org.opencontainers.image.vendor="Egothor project" \
+      org.opencontainers.image.licenses="BSD-3-Clause" \
+      org.opencontainers.image.version="${ZEROECHO_BUILD_VERSION}" \
+      org.opencontainers.image.base.name="${NGINX_IMAGE}"
+COPY documentation/deployment/image-nginx.md /usr/share/doc/zeroecho/README.md
 COPY LICENSE-binary.txt /usr/share/licenses/zeroecho/LICENSE-binary.txt
 
 # njs dynamic module (ngx_http_js_module.so).

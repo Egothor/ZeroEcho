@@ -35,7 +35,6 @@ package zeroecho.pki.server;
 
 import zeroecho.pki.api.PkiId;
 import zeroecho.pki.application.CredentialConfirmationProofAudience;
-import zeroecho.pki.application.PkiOperationValue;
 
 import java.time.Duration;
 import java.util.LinkedHashSet;
@@ -73,29 +72,25 @@ final class ConfigurationRealmPolicies {
         value.exact("rootCa", "intermediateCa", "caChain", "crl", "leaf", "sensitiveLeaf");
         DisclosureService.Defaults result =
                 new DisclosureService.Defaults(
-                        policy(value.text("rootCa")),
-                        policy(value.text("intermediateCa")),
-                        policy(value.text("caChain")),
-                        policy(value.text("crl")),
-                        policy(value.text("leaf")),
-                        policy(value.text("sensitiveLeaf")));
+                        value.enumeration("rootCa", DisclosureService.Policy.class),
+                        value.enumeration("intermediateCa", DisclosureService.Policy.class),
+                        value.enumeration("caChain", DisclosureService.Policy.class),
+                        value.enumeration("crl", DisclosureService.Policy.class),
+                        value.enumeration("leaf", DisclosureService.Policy.class),
+                        value.enumeration("sensitiveLeaf", DisclosureService.Policy.class));
         value.complete();
         return result;
-    }
-
-    private static DisclosureService.Policy policy(String value) {
-        return DisclosureService.Policy.valueOf(value);
     }
 
     /* default */ static AuthorityExposurePolicy exposure(ConfigurationFields value) {
         value.exact("mode", "authorityIds", "creationPermitted");
         Set<PkiId> authorities = new LinkedHashSet<>();
-        for (PkiOperationValue item : value.list("authorityIds")) {
-            authorities.add(new PkiId(ConfigurationFields.text(item)));
+        for (String item : value.textList("authorityIds")) {
+            authorities.add(new PkiId(item));
         }
         AuthorityExposurePolicy result =
                 new AuthorityExposurePolicy(
-                        AuthorityExposurePolicy.Mode.valueOf(value.text("mode")),
+                        value.enumeration("mode", AuthorityExposurePolicy.Mode.class),
                         authorities,
                         value.bool("creationPermitted"));
         value.complete();

@@ -101,6 +101,7 @@ class ContainerImageWorkflowTest(unittest.TestCase):
         self.environment = dict(os.environ, PATH=f"{working}:{os.environ['PATH']}",
                                 COMMAND_LOG=str(self.log), GITHUB_OUTPUT=str(self.output),
                                 GITHUB_STEP_SUMMARY=str(self.summary), GITHUB_SHA=SHA,
+                                GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="Egothor/ZeroEcho",
                                 GITHUB_RUN_ID="44", GITHUB_RUN_ATTEMPT="2", REPOSITORY="Egothor/ZeroEcho",
                                 REF_NAME="release@1.2.3", REF_TYPE="tag", EVENT_NAME="push",
                                 SERVER_IMAGE=SERVER, NGINX_IMAGE=EDGE, VERSION="1.2.3",
@@ -111,6 +112,28 @@ class ContainerImageWorkflowTest(unittest.TestCase):
         """Execute an exact workflow step with a synthetic environment."""
         return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.scripts[name]], cwd=ROOT,
                               env=dict(self.environment, **overrides), capture_output=True, text=True)
+
+    def test_each_image_has_revision_specific_usage_metadata(self):
+        result = self.run_step("Build server and web images")
+        self.assertEqual(0, result.returncode, result.stderr)
+        commands = self.log.read_text().splitlines()
+        self.assertEqual(2, len(commands))
+        for command, name, reference in zip(commands, ("pki-server", "nginx"), (SERVER, EDGE)):
+            with self.subTest(image=name):
+                guide = f"documentation/deployment/image-{name}.md"
+                self.assertIn(f"org.opencontainers.image.documentation=https://github.com/Egothor/ZeroEcho/blob/{SHA}/{guide}", command)
+                self.assertIn(f"org.opencontainers.image.revision={SHA}", command)
+                self.assertIn("org.opencontainers.image.version=1.2.3", command)
+                self.assertIn("org.opencontainers.image.licenses=BSD-3-Clause", command)
+                self.assertIn("org.opencontainers.image.created=", command)
+                self.assertIn(f"-t {reference}", command)
+                dockerfile = (ROOT / f"deploy/{name}/Dockerfile").read_text()
+                self.assertIn(f"COPY {guide} /usr/share/doc/zeroecho/README.md", dockerfile)
+                self.assertTrue((ROOT / guide).is_file())
+                description = dockerfile.split('org.opencontainers.image.description="', 1)[1].split('"', 1)[0]
+                self.assertLessEqual(len(description), 512)
+                self.assertIn(f"org.opencontainers.image.description={description}", command)
+                self.assertIn("This product includes software developed by the Egothor project.", description)
 
     def test_release_and_manual_tags_are_distinct(self):
         result = self.run_step("Select image names and version")

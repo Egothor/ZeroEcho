@@ -4,6 +4,16 @@ ZeroEcho is a Java 25 cryptography library and certificate-authority platform.
 It includes a transport-neutral PKI backend, an HTTPS server, an administration
 SPA, and a command-line client for local and remote operations.
 
+## Container packages
+
+| GHCR package | Image usage and configuration |
+| --- | --- |
+| [zeroecho-pki-server](https://github.com/Egothor/ZeroEcho/pkgs/container/zeroecho-pki-server) | [Server image reference](documentation/deployment/image-pki-server.md) |
+| [zeroecho-pki-nginx](https://github.com/Egothor/ZeroEcho/pkgs/container/zeroecho-pki-nginx) | [Web console and mTLS proxy image reference](documentation/deployment/image-nginx.md) |
+
+Use a matching version or digest pair and follow the
+[installation procedure for your container engine](documentation/deployment/containers.md).
+
 ## Modules
 
 | Module | Responsibility |

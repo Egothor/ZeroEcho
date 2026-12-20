@@ -125,10 +125,21 @@ the server configuration itself. The variable name must match the pattern `[A-Z]
 | `ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD` | `administrativeClientTrust.trustStorePasswordEnvironment` | Password for the trust store that validates the forwarded administrator leaf. |
 | `ZEROECHO_PUBLISHER_SECRETS_PASSWORD` | `runtime.publisherSecretsEnvironmentVariable` | Unlocks the publisher secrets store for CLASSIC and HYBRID protection profiles. |
 
+Manual Compose site preparation additionally uses three provisioning-only
+passwords in the same private settings file. The supplied preparation command
+generates any of these that are missing and preserves the four configured runtime
+passwords. The provisioning-only values are not passed to either runtime service.
+
+| Variable | Purpose |
+|---|---|
+| `ZEROECHO_DEPLOYMENT_CA_PASSWORD` | Encryption password for the deployment TLS CA private key. |
+| `ZEROECHO_ADMINISTRATOR_P12_PASSWORD` | Initial administrator browser PKCS#12 export password. |
+| `ZEROECHO_APPROVER_P12_PASSWORD` | Independent approver browser PKCS#12 export password. |
+
 For Compose, copy `deploy/compose/compose-settings.example` to a private dotenv
 file outside the checkout, fill in the required values, and pass it with
 `--env-file`. Kubernetes uses Secrets projected into the process environment.
-See [Prepare a Compose installation](containers.md#prepare-a-compose-or-direct-engine-installation)
+See [Prepare a manual installation](container-site-preparation.md)
 for the complete image, storage, TLS, password and edge settings. The populated
 environment file requires owner-only permissions; its contents are visible to
 engine administrators through the environment configuration.
@@ -189,7 +200,7 @@ underlying storage freely without touching the image or the configuration.
     ```
 
     Each source can be set independently without editing the Compose YAML.
-    See [directory preparation](containers.md#1-prepare-private-configuration-and-persistent-storage)
+    See [Rootless Podman Compose](containers-podman-compose.md#5-prepare-ownership-and-selinux) and [Docker Compose](containers-docker-compose.md#5-prepare-ownership-and-selinux)
     for the rootful and rootless ownership procedures.
 
 === "Kubernetes"

@@ -48,7 +48,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -88,9 +87,13 @@ public final class PkiServerConfigurationCodec {
      */
     public static PkiServerConfiguration read(Path path) throws IOException {
         Path exact = path.toAbsolutePath().normalize();
+        if (Files.isSymbolicLink(exact)) {
+            throw new IllegalArgumentException("Server configuration file must not be a symbolic link");
+        }
         long size = Files.size(exact);
-        if (size < 1 || size > MAXIMUM_CONFIGURATION_BYTES || Files.isSymbolicLink(exact)) {
-            throw new IllegalArgumentException("Server configuration source is invalid");
+        if (size < 1 || size > MAXIMUM_CONFIGURATION_BYTES) {
+            throw new IllegalArgumentException("Server configuration file must contain 1 to "
+                    + MAXIMUM_CONFIGURATION_BYTES + " bytes");
         }
         return decode(Files.readAllBytes(exact));
     }
@@ -122,7 +125,8 @@ public final class PkiServerConfigurationCodec {
                         "auditProjection"));
         int encodedVersion = root.integer("version");
         if (encodedVersion != PkiServerConfiguration.CURRENT_VERSION) {
-            throw new IllegalArgumentException("Unsupported server schema version");
+            throw new IllegalArgumentException("$.version: unsupported server schema version; expected "
+                    + PkiServerConfiguration.CURRENT_VERSION);
         }
         PkiServerConfiguration configuration =
                 new PkiServerConfiguration(
@@ -167,7 +171,7 @@ public final class PkiServerConfigurationCodec {
         ApprovalService.Policy approval = approval(value.object("approvalPolicy"));
         String approvalCommitment = value.text("approvalCommitment");
         if (!approval.commitment().equals(approvalCommitment)) {
-            throw new IllegalArgumentException("Approval policy commitment does not match");
+            throw new IllegalArgumentException("$.realm.approvalCommitment: does not match realm.approvalPolicy");
         }
         Map<ApprovalCategory, ApprovalService.Policy> approvalPolicies = new LinkedHashMap<>();
         approvalPolicies.put(ApprovalCategory.HIGH_RISK, approval);
@@ -199,7 +203,7 @@ public final class PkiServerConfigurationCodec {
                         extendedCommitment,
                         value.text("disclosureCommitment"),
                         ConfigurationRealmPolicies.disclosure(value.object("disclosureDefaults")),
-                        Path.of(value.text("controlLog")),
+                        value.path("controlLog"),
                         new MetadataStoreId(value.text("controlStoreId")),
                         Map.copyOf(approvalPolicies),
                         value.optionalText("initialAdministratorPrincipalId"));
@@ -214,8 +218,8 @@ public final class PkiServerConfigurationCodec {
                 new ApprovalService.Policy(
                         value.text("policyId"),
                         value.integer("threshold"),
-                        strings(value.list("eligibleApprovers")),
-                        strings(value.list("requiredRoleTemplateIds")),
+                        value.uniqueStrings("eligibleApprovers"),
+                        value.uniqueStrings("requiredRoleTemplateIds"),
                         value.bool("requesterSeparation"),
                         Duration.ofMillis(value.longValue("lifetimeMillis")),
                         value.bool("justificationRequired"));
@@ -233,12 +237,12 @@ public final class PkiServerConfigurationCodec {
         Optional<PkiSessionConfiguration.SigningConfiguration> signing =
                 value.optionalObject("signing").map(PkiServerConfigurationCodec::signing);
         List<ProviderConfig> publishers = new ArrayList<>();
-        for (PkiOperationValue item : value.list("publishers")) {
-            publishers.add(provider(ConfigurationFields.of(item)));
+        for (ConfigurationFields item : value.objects("publishers")) {
+            publishers.add(provider(item));
         }
         List<PkiSessionConfiguration.BindingProviderConfiguration> bindings = new ArrayList<>();
-        for (PkiOperationValue item : value.list("bindingProviders")) {
-            bindings.add(binding(ConfigurationFields.of(item)));
+        for (ConfigurationFields item : value.objects("bindingProviders")) {
+            bindings.add(binding(item));
         }
         value.complete();
         return new PkiSessionConfiguration(version, store, audit, signing, publishers, bindings);
@@ -271,7 +275,7 @@ public final class PkiServerConfigurationCodec {
                         Duration.ofMillis(limits.longValue("closeTimeoutMillis")));
         limits.complete();
         List<PkiSessionConfiguration.SigningKeyGroup> groups = new ArrayList<>();
-        for (PkiOperationValue item : value.list("exactGroups")) {
+        for (ConfigurationFields item : value.objects("exactGroups")) {
             appendSigningGroup(groups, item);
         }
         PkiSessionConfiguration.SigningTopology result = new PkiSessionConfiguration.SigningTopology(
@@ -293,7 +297,7 @@ public final class PkiServerConfigurationCodec {
         value.allowed(Set.of("providerId", "authorizedOidRoots", "expectedBindingSetVersion"));
         PkiSessionConfiguration.BindingProviderConfiguration result =
                 new PkiSessionConfiguration.BindingProviderConfiguration(value.text("providerId"),
-                        List.copyOf(strings(value.list("authorizedOidRoots"))),
+                        List.copyOf(value.uniqueStrings("authorizedOidRoots")),
                         value.optionalText("expectedBindingSetVersion"));
         value.complete();
         return result;
@@ -304,9 +308,9 @@ public final class PkiServerConfigurationCodec {
         ConfigurationFields properties = value.object("properties");
         Map<String, String> result = new LinkedHashMap<>();
         for (Map.Entry<String, PkiOperationValue> item : properties.remaining().entrySet()) {
-            result.put(item.getKey(), ConfigurationFields.text(item.getValue()));
+            result.put(item.getKey(), properties.text(item.getKey()));
         }
-        properties.consumeAll();
+        properties.complete();
         ProviderConfig provider = new ProviderConfig(value.text("id"), result);
         value.complete();
         return provider;
@@ -336,12 +340,11 @@ public final class PkiServerConfigurationCodec {
     }
 
     private static PkiServerConfiguration.Authentication authentication(ConfigurationFields value) {
-        AdministrativeAuthenticationMode mode =
-                AdministrativeAuthenticationMode.valueOf(value.text("mode"));
+        AdministrativeAuthenticationMode mode = value.enumeration("mode", AdministrativeAuthenticationMode.class);
         if (mode == AdministrativeAuthenticationMode.DIRECT_MTLS) {
             value.exact("mode", "directClientMappings");
             List<PkiServerConfiguration.ClientCertificateMapping> direct = mappings(
-                    value.list("directClientMappings"));
+                    value.objects("directClientMappings"));
             value.complete();
             return new PkiServerConfiguration.Authentication(mode, direct, List.of(), List.of(), Set.of(),
                     Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 0, 0);
@@ -359,19 +362,18 @@ public final class PkiServerConfigurationCodec {
                         "maximumForwardedCertificateBytes",
                         "maximumForwardedChainBytes"));
         List<PkiServerConfiguration.ClientCertificateMapping> proxy =
-                mappings(value.list("proxyTransportMappings"));
+                mappings(value.objects("proxyTransportMappings"));
         List<PkiServerConfiguration.ClientCertificateMapping> forwarded = mappings(
-                value.list("forwardedClientMappings"));
+                value.objects("forwardedClientMappings"));
         PkiServerConfiguration.Authentication result =
                 new PkiServerConfiguration.Authentication(
                         mode,
                         List.of(),
                         proxy,
                         forwarded,
-                        Set.copyOf(strings(value.list("trustedProxyPrincipalIds"))),
+                        Set.copyOf(value.uniqueStrings("trustedProxyPrincipalIds")),
                         Optional.of(
-                                ForwardedCertificateFormat.valueOf(
-                                        value.text("forwardedCertificateFormat"))),
+                                value.enumeration("forwardedCertificateFormat", ForwardedCertificateFormat.class)),
                         Optional.of(value.text("forwardedCertificateHeaderName")),
                         value.optionalText("forwardedCertificateChainHeaderName"),
                         Optional.of(provider(value.object("administrativeClientTrust"))),
@@ -382,10 +384,9 @@ public final class PkiServerConfigurationCodec {
     }
 
     private static List<PkiServerConfiguration.ClientCertificateMapping> mappings(
-            List<PkiOperationValue> source) {
+            List<ConfigurationFields> source) {
         List<PkiServerConfiguration.ClientCertificateMapping> mappings = new ArrayList<>();
-        for (PkiOperationValue item : source) {
-            ConfigurationFields mapping = ConfigurationFields.of(item);
+        for (ConfigurationFields mapping : source) {
             mapping.allowed(Set.of("mappingId", "principalId", "certificateSha256",
                     "subjectPublicKeyInfoSha256", "issuerSerialSha256"));
             mappings.add(
@@ -510,13 +511,13 @@ public final class PkiServerConfigurationCodec {
             value.complete();
             return Optional.empty();
         }
-        PkiServerConfiguration.AcmeTransportMode mode = PkiServerConfiguration.AcmeTransportMode
-                .valueOf(value.text("transportMode"));
+        PkiServerConfiguration.AcmeTransportMode mode = value.enumeration(
+                "transportMode", PkiServerConfiguration.AcmeTransportMode.class);
         List<PkiServerConfiguration.ClientCertificateMapping> proxy = mode
                 == PkiServerConfiguration.AcmeTransportMode.TRUSTED_REVERSE_PROXY
-                        ? mappings(value.list("proxyTransportMappings")) : List.of();
+                        ? mappings(value.objects("proxyTransportMappings")) : List.of();
         Set<String> trusted = mode == PkiServerConfiguration.AcmeTransportMode.TRUSTED_REVERSE_PROXY
-                ? strings(value.list("trustedProxyPrincipalIds")) : Set.of();
+                ? value.uniqueStrings("trustedProxyPrincipalIds") : Set.of();
         PkiServerConfiguration.AcmeListener result =
                 new PkiServerConfiguration.AcmeListener(
                         value.text(LISTENER_ID),
@@ -526,7 +527,7 @@ public final class PkiServerConfigurationCodec {
                         mode,
                         proxy,
                         trusted,
-                        java.net.URI.create(value.text("externalBaseUri")),
+                        value.uri("externalBaseUri"),
                         value.integer(MAX_HEADER_BYTES),
                         value.integer(MAX_BODY_BYTES),
                         execution(value.object(EXECUTION)),
@@ -541,8 +542,8 @@ public final class PkiServerConfigurationCodec {
                         value.integer("maximumPendingOrdersPerAccount"),
                         value.integer("maximumChallengeValidationsPerAccountWindow"),
                         value.integer("maximumConcurrentFinalizations"),
-                        providers(value.list("challengeProviders")),
-                        providers(value.list("eabProviders")),
+                        providers(value.objects("challengeProviders")),
+                        providers(value.objects("eabProviders")),
                         hybridSdk(value));
         value.complete(); return Optional.of(result);
     }
@@ -653,10 +654,10 @@ public final class PkiServerConfigurationCodec {
         sdk.complete(); return Optional.of(result);
     }
 
-    private static List<ProviderConfig> providers(List<PkiOperationValue> source) {
+    private static List<ProviderConfig> providers(List<ConfigurationFields> source) {
         List<ProviderConfig> result = new ArrayList<>();
-        for (PkiOperationValue item : source) {
-            result.add(provider(ConfigurationFields.of(item)));
+        for (ConfigurationFields item : source) {
+            result.add(provider(item));
         }
         return List.copyOf(result);
     }
@@ -690,27 +691,12 @@ public final class PkiServerConfigurationCodec {
         }
     }
 
-    private static Set<String> strings(List<PkiOperationValue> values) {
-        Set<String> result = new LinkedHashSet<>();
-        for (PkiOperationValue value : values) {
-            if (!result.add(ConfigurationFields.text(value))) {
-                throw new IllegalArgumentException("Duplicate string value");
-            }
-        }
-        return Set.copyOf(result);
-    }
-
-    private static zeroecho.pki.api.KeyRef configuredKeyRef(PkiOperationValue key) {
-        return new zeroecho.pki.api.KeyRef(ConfigurationFields.text(key));
-    }
-
     private static void appendSigningGroup(
-            List<PkiSessionConfiguration.SigningKeyGroup> groups, PkiOperationValue item) {
-        ConfigurationFields group = ConfigurationFields.of(item);
+            List<PkiSessionConfiguration.SigningKeyGroup> groups, ConfigurationFields group) {
         group.exact("keyRefs", "lanePool");
         List<zeroecho.pki.api.KeyRef> keys = new ArrayList<>();
-        for (PkiOperationValue key : group.list("keyRefs")) {
-            keys.add(configuredKeyRef(key));
+        for (String key : group.textList("keyRefs")) {
+            keys.add(new zeroecho.pki.api.KeyRef(key));
             }
         groups.add(
                 new PkiSessionConfiguration.SigningKeyGroup(

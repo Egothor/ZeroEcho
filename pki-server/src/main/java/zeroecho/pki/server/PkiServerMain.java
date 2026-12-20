@@ -41,8 +41,14 @@ import zeroecho.pki.impl.secrets.PublisherSecretResolver;
 import zeroecho.pki.impl.secrets.PublisherSecretsStore;
 import zeroecho.pki.spi.ProviderConfig;
 import zeroecho.sdk.guard.UnlockMaterial;
+import tools.jackson.core.JacksonException;
 
 import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
@@ -62,6 +68,7 @@ public final class PkiServerMain {
     private static final String ENROLLMENT_CONFIG_FLAG = "--enrollment-config";
     private static final Logger LOG = Logger.getLogger(PkiServerMain.class.getName());
     private static final String DEV_PASSWORD_FLAG = "--publisher-secrets-dev-password";
+    private static final int MAXIMUM_DIAGNOSTIC_LENGTH = 512;
 
     private static final String HELP =
             """
@@ -106,6 +113,8 @@ public final class PkiServerMain {
     // Standalone process owns its shutdown hook and preserves the caller interruption signal.
     @SuppressWarnings({"PMD.DoNotUseThreads", "PMD.AvoidCatchingGenericException"})
     /* default */ static int run(String... arguments) {
+        String phase = "command-line options";
+        boolean configurationAccepted = false;
         try {
             if (arguments.length == 1 && "--help".equals(arguments[0])) {
                 System.out.print(HELP);
@@ -119,20 +128,27 @@ public final class PkiServerMain {
             }
             char[] devPassword = extractDevPassword(arguments).orElse(null);
             String[] remaining = stripDevPasswordFlag(arguments);
+            phase = "backup transfer or enrollment configuration";
             StartupArguments startup = startupArguments(remaining);
             Optional<BackupTransferConfiguration> transfer = startup.transfer();
             Optional<zeroecho.pki.server.enrollment.EnrollmentRuntimeConfiguration> enrollment =
                     startup.enrollment();
             remaining = startup.remaining();
             boolean validate = Arrays.asList(remaining).contains("--validate-config");
+            phase = "server configuration path";
             Path path = configurationPath(remaining, validate);
+            phase = "server configuration file " + printable(path.toString());
             PkiServerConfiguration configuration = PkiServerConfigurationCodec.read(path);
+            phase = "listener and companion configuration compatibility";
             zeroecho.pki.server.enrollment.EnrollmentRuntime.validateConfiguration(configuration, enrollment, transfer);
             if (validate) {
                 System.out.println("configuration valid");
                 return 0;
             }
+            configurationAccepted = true;
+            phase = "publisher secrets resolution";
             configuration = resolvePublisherSecrets(configuration, devPassword);
+            phase = "listener and durable storage startup";
             PkiSessionRuntimeDependencies dependencies = runtimeDependencies(configuration);
             // The process shutdown hook retains ownership of the started server.
             PkiHttpsServer.start(configuration, dependencies, transfer, enrollment)
@@ -143,12 +159,58 @@ public final class PkiServerMain {
             Thread.currentThread().interrupt();
             return 0;
         } catch (IOException | IllegalArgumentException | GeneralSecurityException failure) {
-            System.err.println("Server configuration is invalid");
+            if (configurationAccepted) {
+                // Provider and storage failures may carry runtime credentials in their messages.
+                System.err.println("Server startup rejected (" + phase + "): " + failure.getClass().getSimpleName());
+            } else {
+                System.err.println("Server configuration is invalid (" + phase + "): "
+                        + configurationDiagnostic(failure));
+            }
             return 2;
         } catch (RuntimeException failure) {
-            System.err.println("Server startup failed");
+            System.err.println("Server startup failed (" + phase + "): " + failure.getClass().getSimpleName());
             return 3;
         }
+    }
+
+    /** Reports configuration-only failures without logging parser input or exception stack traces. */
+    private static String configurationDiagnostic(Exception failure) {
+        return switch (failure) {
+            case NoSuchFileException missing -> "Configuration file does not exist: " + printable(missing.getFile());
+            case AccessDeniedException denied -> "Permission denied reading configuration file: " + printable(denied.getFile());
+            case FileSystemException filesystem -> "Cannot read configuration file " + printable(filesystem.getFile())
+                    + ": " + printable(filesystem.getReason());
+            case InvalidPathException ignored -> "Invalid filesystem path syntax";
+            case NumberFormatException ignored -> "Invalid numeric configuration value";
+            default -> configurationMessage(failure);
+        };
+    }
+
+    /** Retains the schema error reason and safe numeric parser location, never raw parser input. */
+    private static String configurationMessage(Exception failure) {
+        if (failure.getCause() instanceof JacksonException json && json.getLocation() != null) {
+            return "Invalid JSON near line " + json.getLocation().getLineNr()
+                    + ", column " + json.getLocation().getColumnNr();
+        }
+        // JDK syntax exceptions can quote the submitted content. Use the error category only.
+        if (failure.getCause() instanceof URISyntaxException) {
+            return "Invalid URI configuration value";
+        }
+        String message = failure.getMessage();
+        if (message != null && message.startsWith("No enum constant ")) {
+            return "Unsupported configuration enumeration value";
+        }
+        return message == null || message.isBlank() ? failure.getClass().getSimpleName() : printable(message);
+    }
+
+    /** Limits a diagnostic to one bounded line, including paths supplied by the operator. */
+    private static String printable(String value) {
+        if (value == null) {
+            return "unknown reason";
+        }
+        String bounded = value.length() > MAXIMUM_DIAGNOSTIC_LENGTH
+                ? value.substring(0, MAXIMUM_DIAGNOSTIC_LENGTH) + "..." : value;
+        return bounded.replaceAll("[\\p{Cntrl}\\u2028\\u2029]", "?");
     }
 
     /**

@@ -90,6 +90,8 @@ class ComposeDistributionTest(unittest.TestCase):
                 self.assertEqual(settings["ZEROECHO_PKI_SERVER_IMAGE"], server["image"])
                 self.assertEqual(settings["ZEROECHO_PKI_NGINX_IMAGE"], edge["image"])
                 self.assertFalse(server.get("ports"))
+                self.assertEqual("never", server["pull_policy"])
+                self.assertEqual("never", edge["pull_policy"])
                 for service in (server, edge):
                     arguments = service["build"]["args"]
                     if isinstance(arguments, list):
@@ -107,6 +109,15 @@ class ComposeDistributionTest(unittest.TestCase):
                         self.assertFalse(mount.get("read_only", False))
                     else:
                         self.assertEqual(f"{source}:/var/lib/zeroecho/{target}:rw,z", mount)
+                # Each read-only configuration and TLS mount delegates SELinux
+                # relabeling to the engine, including on rootless installations.
+                read_only_mounts = [mount for service in (server, edge)
+                                    for mount in service["volumes"]
+                                    if isinstance(mount, dict) and mount.get("read_only")]
+                self.assertEqual(8, len(read_only_mounts))
+                for mount in read_only_mounts:
+                    self.assertEqual("bind", mount["type"])
+                    self.assertEqual("z", mount["bind"]["selinux"])
                 self.assertEqual(2, len(edge["ports"]))
                 self.assertIn("9443", str(edge["ports"]))
                 self.assertIn("9080", str(edge["ports"]))

@@ -82,7 +82,8 @@ by the two containers.
 | Page | What it covers |
 |---|---|
 | [Requirements](requirements.md) | Host, filesystem, and container-runtime prerequisites; POSIX guarantees the store and keyring depend on. |
-| [Container images](containers.md) | The two images, how to build or obtain them, and running the reference Compose stack. |
+| [Container installation](containers.md) | Choose Podman, Docker or Compose and follow the complete installation procedure. |
+| [Create container settings](container-site-preparation.md) | Copy the settings template, choose host paths, configure passwords and prepare TLS identities. |
 | [Configuration](configuration.md) | The volume and environment contract: the store, keyring, artifacts, audit, config mounts, and secrets. |
 | [Kubernetes](kubernetes.md) | A StatefulSet with per-instance volumes, ConfigMaps, Secrets, Services, and probes. |
 | [Operations](operations.md) | Health endpoints, backup and restore, upgrades, disaster recovery, and log handling. |

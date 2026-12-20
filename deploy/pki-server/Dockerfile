@@ -79,6 +79,18 @@ RUN --mount=type=cache,target=/root/.gradle \
 # Shared runtime: independent of the source-build stage.
 ###############################################################################
 FROM ${JRE_IMAGE} AS runtime-base
+ARG ZEROECHO_BUILD_VERSION=0.0.0-LOCAL
+ARG JRE_IMAGE
+LABEL org.opencontainers.image.title="ZeroEcho PKI Server" \
+      org.opencontainers.image.description="ZeroEcho PKI administrative HTTPS server and deployment CLI (Java 25, UID 10001). Requires server JSON, TLS identities, profile inputs and persistent store, keyring, artifacts and audit. Use with the matching zeroecho-pki-nginx image. This product includes software developed by the Egothor project." \
+      org.opencontainers.image.source="https://github.com/Egothor/ZeroEcho" \
+      org.opencontainers.image.documentation="https://github.com/Egothor/ZeroEcho/blob/main/documentation/deployment/image-pki-server.md" \
+      org.opencontainers.image.url="https://www.egothor.org/ZeroEcho/" \
+      org.opencontainers.image.vendor="Egothor project" \
+      org.opencontainers.image.licenses="BSD-3-Clause" \
+      org.opencontainers.image.version="${ZEROECHO_BUILD_VERSION}" \
+      org.opencontainers.image.base.name="${JRE_IMAGE}"
+COPY documentation/deployment/image-pki-server.md /usr/share/doc/zeroecho/README.md
 COPY LICENSE-binary.txt /opt/zeroecho/LICENSE-binary.txt
 
 # curl is required for the container HEALTHCHECK (mTLS probe of /health/ready).

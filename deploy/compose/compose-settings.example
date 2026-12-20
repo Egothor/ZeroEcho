@@ -3,6 +3,8 @@
 # Select a matching published tag (or digest) for both images.
 ZEROECHO_PKI_SERVER_IMAGE=ghcr.io/egothor/zeroecho-pki-server:REPLACE_WITH_TAG
 ZEROECHO_PKI_NGINX_IMAGE=ghcr.io/egothor/zeroecho-pki-nginx:REPLACE_WITH_TAG
+# Explicitly obtain both images before initialization; disable automatic pulls.
+ZEROECHO_IMAGE_PULL_POLICY=never
 # Optional for source builds only (default: 0.0.0-LOCAL).
 # ZEROECHO_BUILD_VERSION=0.0.0-LOCAL
 
@@ -29,6 +31,13 @@ ZEROECHO_TLS_KEYSTORE_PASSWORD=
 ZEROECHO_PROXY_TRUSTSTORE_PASSWORD=
 ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD=
 
+# Provisioning-only passwords. Supply distinct values or let prepare_compose_site.py
+# generate and save missing values in the private settings file. Compose does not
+# pass these three passwords into either runtime container.
+ZEROECHO_DEPLOYMENT_CA_PASSWORD=
+ZEROECHO_ADMINISTRATOR_P12_PASSWORD=
+ZEROECHO_APPROVER_P12_PASSWORD=
+
 # Edge access. The server itself has no published host port.
 NGINX_SERVER_NAME=pki.example.com
 NGINX_PUBLISH_ADDRESS=127.0.0.1
@@ -37,5 +46,5 @@ NGINX_PUBLISH_HTTP=8080
 PKI_PROXY_SSL_NAME=zeroecho-admin
 ZEROECHO_PROFILE_RECONCILE=on
 # On SELinux enforcing hosts use ,z for the dedicated persistent bind mounts.
-# Label the read-only configuration and TLS files as described in the guide.
+# The engine relabels dedicated read-only configuration and TLS binds automatically.
 ZEROECHO_SELINUX_SUFFIX=

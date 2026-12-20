@@ -162,6 +162,14 @@ nav:
               - deployment/pki-production.md
               - deployment/requirements.md
               - deployment/containers.md
+              - Create container settings: deployment/container-site-preparation.md
+              - deployment/containers-podman-compose.md
+              - deployment/containers-docker-compose.md
+              - deployment/containers-podman.md
+              - deployment/containers-docker.md
+              - deployment/image-pki-server.md
+              - deployment/image-nginx.md
+              - deployment/containers-troubleshooting.md
               - deployment/configuration.md
               - deployment/remote-signing-provider.md
               - deployment/kubernetes.md

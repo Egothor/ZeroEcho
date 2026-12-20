@@ -41,6 +41,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.ObjectWriteContext;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.TokenStreamLocation;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.json.JsonFactoryBuilder;
 import tools.jackson.core.json.JsonReadFeature;
@@ -78,23 +79,27 @@ public final class StrictJson {
      * @throws IllegalArgumentException if framing, size, encoding, or JSON syntax is invalid
      */
     public static PkiOperationValue parse(byte[] document, int maximumBytes) {
-        if (document == null
-                || document.length == 0
-                || maximumBytes < 1
-                || maximumBytes > MAXIMUM_DOCUMENT_BYTES
-                || document.length > maximumBytes
-                || hasBom(document)) {
-            throw invalid();
+        if (document == null || document.length == 0) {
+            throw invalid("empty document");
+        }
+        if (maximumBytes < 1 || maximumBytes > MAXIMUM_DOCUMENT_BYTES) {
+            throw invalid("invalid parser size limit");
+        }
+        if (document.length > maximumBytes) {
+            throw invalid("document exceeds the supported size limit");
+        }
+        if (hasBom(document)) {
+            throw invalid("UTF-8 byte-order mark is not permitted");
         }
         try (JsonParser parser =
                 FACTORY.createParser(ObjectReadContext.empty(), document, 0, document.length)) {
             JsonToken first = parser.nextToken();
             if (first == null) {
-                throw invalid();
+                throw invalid("document contains no JSON value");
             }
             PkiOperationValue result = read(parser, first);
             if (parser.nextToken() != null) {
-                throw invalid();
+                throw invalidAt(parser, "additional JSON value after the root value");
             }
             return result;
         } catch (JacksonException failure) {
@@ -132,21 +137,26 @@ public final class StrictJson {
             case VALUE_NUMBER_INT -> new PkiOperationValue.IntegerValue(parser.getLongValue());
             case VALUE_TRUE -> new PkiOperationValue.BooleanValue(true);
             case VALUE_FALSE -> new PkiOperationValue.BooleanValue(false);
-            default -> throw invalid();
+            default -> throw invalidAt(parser, "unsupported JSON token " + token);
         };
     }
 
     private static PkiOperationValue.ObjectValue readObject(JsonParser parser) {
         Map<String, PkiOperationValue> fields = new LinkedHashMap<>();
         while (parser.nextToken() != JsonToken.END_OBJECT) {
-            if (parser.currentToken() != JsonToken.PROPERTY_NAME
-                    || fields.size() >= MAXIMUM_CONTAINER_ENTRIES) {
-                throw invalid();
+            if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
+                throw invalidAt(parser, "expected an object property");
+            }
+            if (fields.size() >= MAXIMUM_CONTAINER_ENTRIES) {
+                throw invalidAt(parser, "object exceeds its entry limit");
             }
             String name = parser.currentName();
             JsonToken token = parser.nextToken();
-            if (token == null || fields.putIfAbsent(name, read(parser, token)) != null) {
-                throw invalid();
+            if (token == null) {
+                throw invalidAt(parser, "missing object property value");
+            }
+            if (fields.putIfAbsent(name, read(parser, token)) != null) {
+                throw invalidAt(parser, "duplicate object property");
             }
         }
         return new PkiOperationValue.ObjectValue(fields);
@@ -156,8 +166,11 @@ public final class StrictJson {
         List<PkiOperationValue> values = new ArrayList<>();
         JsonToken token;
         while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
-            if (token == null || values.size() >= MAXIMUM_CONTAINER_ENTRIES) {
-                throw invalid();
+            if (token == null) {
+                throw invalidAt(parser, "incomplete array");
+            }
+            if (values.size() >= MAXIMUM_CONTAINER_ENTRIES) {
+                throw invalidAt(parser, "array exceeds its entry limit");
             }
             values.add(read(parser, token));
         }
@@ -224,8 +237,13 @@ public final class StrictJson {
                 && value[2] == (byte) 0xbf;
     }
 
-    private static IllegalArgumentException invalid() {
-        return new IllegalArgumentException("Server JSON document is invalid");
+    private static IllegalArgumentException invalid(String reason) {
+        return new IllegalArgumentException("Server JSON document is invalid: " + reason);
+    }
+
+    private static IllegalArgumentException invalidAt(JsonParser parser, String reason) {
+        TokenStreamLocation location = parser.currentTokenLocation();
+        return invalid(reason + " at line " + location.getLineNr() + ", column " + location.getColumnNr());
     }
 
     private static IllegalArgumentException invalid(JacksonException failure) {

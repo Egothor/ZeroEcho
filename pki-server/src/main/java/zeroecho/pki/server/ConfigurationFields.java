@@ -35,6 +35,10 @@ package zeroecho.pki.server;
 
 import zeroecho.pki.application.PkiOperationValue;
 
+import java.net.URI;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -48,35 +52,46 @@ import java.util.Set;
  */
 final class ConfigurationFields {
     private final Map<String, PkiOperationValue> values;
+    private final String location;
     private final Set<String> consumed = new LinkedHashSet<>();
 
-    private ConfigurationFields(Map<String, PkiOperationValue> values) {
+    private ConfigurationFields(Map<String, PkiOperationValue> values, String location) {
         this.values = values;
+        this.location = location;
     }
 
     /* default */ static ConfigurationFields of(PkiOperationValue value) {
+        return of(value, "$");
+    }
+
+    private static ConfigurationFields of(PkiOperationValue value, String location) {
         if (!(value instanceof PkiOperationValue.ObjectValue object)) {
-            throw new IllegalArgumentException("Configuration value must be an object");
+            throw invalid(location, "must be a JSON object");
         }
-        return new ConfigurationFields(object.fields());
+        return new ConfigurationFields(object.fields(), location);
     }
 
     /* default */ void exact(String... names) {
         allowed(Set.of(names));
-        if (values.size() != names.length) {
-            throw new IllegalArgumentException("Configuration fields are incomplete");
+        for (String name : names) {
+            if (!values.containsKey(name)) {
+                throw invalid(field(name), "required field is missing");
+            }
         }
     }
 
     /* default */ void allowed(Set<String> names) {
-        if (!names.containsAll(values.keySet())) {
-            throw new IllegalArgumentException("Unknown configuration field");
-        }
+        values.keySet().stream().filter(name -> !names.contains(name)).sorted().findFirst()
+                .ifPresent(name -> { throw invalid(field(name), "unknown field"); });
     }
 
     /* default */ String text(String name) {
         consumed.add(name);
-        return text(require(name));
+        PkiOperationValue value = require(name);
+        if (!(value instanceof PkiOperationValue.Text text)) {
+            throw invalid(field(name), "must be a JSON string");
+        }
+        return text.value();
     }
 
     /* default */ Optional<String> optionalText(String name) {
@@ -88,18 +103,21 @@ final class ConfigurationFields {
 
     /* default */ int integer(String name) {
         long value = longValue(name);
-        return Math.toIntExact(value);
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw invalid(field(name), "integer is outside the 32-bit range");
+        }
+        return (int) value;
     }
 
     /* default */ Optional<Integer> optionalInteger(String name) {
-        return optionalLong(name).map(Math::toIntExact);
+        return values.containsKey(name) ? Optional.of(integer(name)) : Optional.empty();
     }
 
     /* default */ long longValue(String name) {
         consumed.add(name);
         PkiOperationValue value = require(name);
         if (!(value instanceof PkiOperationValue.IntegerValue integer)) {
-            throw type();
+            throw invalid(field(name), "must be a JSON integer");
         }
         return integer.value();
     }
@@ -115,14 +133,14 @@ final class ConfigurationFields {
         consumed.add(name);
         PkiOperationValue value = require(name);
         if (!(value instanceof PkiOperationValue.BooleanValue bool)) {
-            throw type();
+            throw invalid(field(name), "must be a JSON boolean");
         }
         return bool.value();
     }
 
     /* default */ ConfigurationFields object(String name) {
         consumed.add(name);
-        return of(require(name));
+        return of(require(name), field(name));
     }
 
     /* default */ Optional<ConfigurationFields> optionalObject(String name) {
@@ -136,7 +154,7 @@ final class ConfigurationFields {
         consumed.add(name);
         PkiOperationValue value = require(name);
         if (!(value instanceof PkiOperationValue.ListValue list)) {
-            throw type();
+            throw invalid(field(name), "must be a JSON array");
         }
         return list.values();
     }
@@ -148,36 +166,96 @@ final class ConfigurationFields {
         return list(name);
     }
 
+    /** Reads an object array and retains each element's location for diagnostics. */
+    /* default */ List<ConfigurationFields> objects(String name) {
+        List<PkiOperationValue> items = list(name);
+        List<ConfigurationFields> result = new ArrayList<>(items.size());
+        for (int index = 0; index < items.size(); index++) {
+            result.add(of(items.get(index), field(name) + "[" + index + "]"));
+        }
+        return result;
+    }
+
+    /** Reads strings from an array and identifies an incorrectly typed element by index. */
+    /* default */ List<String> textList(String name) {
+        List<PkiOperationValue> items = list(name);
+        List<String> result = new ArrayList<>(items.size());
+        for (int index = 0; index < items.size(); index++) {
+            if (!(items.get(index) instanceof PkiOperationValue.Text text)) {
+                throw invalid(field(name) + "[" + index + "]", "must be a JSON string");
+            }
+            result.add(text.value());
+        }
+        return result;
+    }
+
+    /** Reads a set-valued string array, rejecting the exact duplicate element by index. */
+    /* default */ Set<String> uniqueStrings(String name) {
+        List<String> items = textList(name);
+        Set<String> result = new LinkedHashSet<>();
+        for (int index = 0; index < items.size(); index++) {
+            if (!result.add(items.get(index))) {
+                throw invalid(field(name) + "[" + index + "]", "duplicate string value");
+            }
+        }
+        return Set.copyOf(result);
+    }
+
+    /** Decodes a named enum field without including the submitted value in diagnostics. */
+    /* default */ <E extends Enum<E>> E enumeration(String name, Class<E> type) {
+        String value = text(name);
+        try {
+            return Enum.valueOf(type, value);
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException(field(name) + ": must be one of "
+                    + java.util.Arrays.toString(type.getEnumConstants()), failure);
+        }
+    }
+
+    /** Decodes a filesystem path without exposing the submitted path if its syntax is invalid. */
+    /* default */ Path path(String name) {
+        String value = text(name);
+        try {
+            return Path.of(value);
+        } catch (InvalidPathException failure) {
+            throw new IllegalArgumentException(field(name) + ": invalid filesystem path syntax", failure);
+        }
+    }
+
+    /** Decodes a URI without exposing a potentially credential-bearing input. */
+    /* default */ URI uri(String name) {
+        String value = text(name);
+        try {
+            return URI.create(value);
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException(field(name) + ": invalid URI syntax", failure);
+        }
+    }
+
     /* default */ Map<String, PkiOperationValue> remaining() {
         return values;
     }
 
-    /* default */ void consumeAll() {
-        consumed.addAll(values.keySet());
-    }
-
     /* default */ void complete() {
-        if (!consumed.equals(values.keySet())) {
-            throw new IllegalArgumentException("Configuration fields were not consumed");
-        }
+        values.keySet().stream().filter(name -> !consumed.contains(name)).sorted().findFirst()
+                .ifPresent(name -> { throw invalid(field(name), "field is not used by this configuration"); });
     }
 
     private PkiOperationValue require(String name) {
         PkiOperationValue value = values.get(name);
         if (value == null) {
-            throw new IllegalArgumentException("Required configuration field is missing");
+            throw invalid(field(name), "required field is missing");
         }
         return value;
     }
 
-    /* default */ static String text(PkiOperationValue value) {
-        if (!(value instanceof PkiOperationValue.Text text)) {
-            throw type();
-        }
-        return text.value();
+    private String field(String name) {
+        // Field names, unlike values, identify the schema location. Bound untrusted names
+        // so malformed keys cannot inject additional log lines or unbounded output.
+        return location + "." + (name.matches("[A-Za-z0-9_.-]{1,128}") ? name : "<invalid field name>");
     }
 
-    private static IllegalArgumentException type() {
-        return new IllegalArgumentException("Configuration field type is invalid");
+    private static IllegalArgumentException invalid(String location, String reason) {
+        return new IllegalArgumentException(location + ": " + reason);
     }
 }

@@ -37,8 +37,13 @@ package zeroecho.pki.cli;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.PrintStream;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -48,6 +53,7 @@ import java.util.HexFormat;
 import java.util.List;
 import zeroecho.core.io.CancellationSignal;
 import zeroecho.pki.api.PkiException;
+import zeroecho.pki.api.PkiFailureException;
 import zeroecho.pki.api.profile.CertificateProfileDefinition;
 import zeroecho.pki.api.profile.CertificateProfileDocumentCodec;
 import zeroecho.pki.application.LocalPkiSessionConfiguration;
@@ -66,6 +72,9 @@ import zeroecho.pki.application.PkiSessionRuntimeDependencies;
  * initialization finishes.
  */
 public final class PkiProfileBootstrap {
+    private static final int MAXIMUM_DIAGNOSTIC_LENGTH = 512;
+    private static final int MAXIMUM_CAUSE_DEPTH = 8;
+
     private PkiProfileBootstrap() { }
 
     /**
@@ -96,11 +105,14 @@ public final class PkiProfileBootstrap {
         }
         LocalPkiSessionConfiguration configuration;
         List<Path> profiles = new ArrayList<>();
+        String phase = "reading bootstrap configuration " + printable(arguments[1]);
         try {
             // Kubernetes ConfigMap projections are symlinks. Resolve the projection, then
             // retain the CLI's bounded, no-follow regular-file read of that exact target.
             configuration = PkiCliConfiguration.read(Path.of(arguments[1]).toRealPath());
+            phase = "validating bootstrap configuration " + printable(arguments[1]);
             requireBootstrapConfiguration(configuration, arguments[5]);
+            phase = "listing profile directory " + printable(arguments[3]);
             try (DirectoryStream<Path> entries = Files.newDirectoryStream(Path.of(arguments[3]), "*.json")) {
                 for (Path entry : entries) {
                     profiles.add(entry);
@@ -108,21 +120,25 @@ public final class PkiProfileBootstrap {
             }
             profiles.sort(Comparator.comparing(path -> path.getFileName().toString()));
         } catch (IOException | RuntimeException failure) {
-            diagnostics.println("Profile bootstrap configuration or input directory is invalid");
+            diagnostics.printf("Profile bootstrap failed while %s: %s%n", phase, diagnostic(failure));
             return PkiExitCodes.CONFIGURATION_FAILURE;
         }
+        phase = "opening local store or audit sink (store " + printable(arguments[5]) + ")";
         try (PkiSession session = PkiSession.openLocal(configuration, PkiSessionRuntimeDependencies.none())) {
             int registered = 0;
             int skipped = 0;
             for (Path profile : profiles) {
+                phase = "reading profile " + printable(profile.getFileName().toString());
                 byte[] document = PkiCliFiles.readRegularFile(profile.toRealPath(),
                         CertificateProfileDocumentCodec.MAXIMUM_DOCUMENT_BYTES);
                 CertificateProfileDefinition definition;
                 try {
+                    phase = "decoding profile " + printable(profile.getFileName().toString());
                     definition = CertificateProfileDocumentCodec.parse(document);
                 } catch (PkiException invalid) {
-                    throw new IllegalArgumentException("Invalid profile document");
+                    throw new BootstrapInputFailure("Invalid certificate profile document");
                 }
+                phase = "processing profile " + printable(profile.getFileName().toString());
                 byte[] canonical = CertificateProfileDocumentCodec.writeCanonical(definition);
                 String incomingShaHex = bootstrapSha256Hex(canonical);
                 PkiOperationResult listResult = execute(session, new PkiOperation.ListProfileVersions(definition.profileId()));
@@ -140,15 +156,19 @@ public final class PkiProfileBootstrap {
                 execute(session, new PkiOperation.ActivateProfile(definition.profileId(), definition.profileVersion()));
                 registered++;
             }
+            phase = "closing local profile bootstrap session";
             diagnostics.printf("Profile bootstrap completed: registered=%d skipped=%d%n", registered, skipped);
         } catch (IOException failure) {
+            diagnostics.printf("Profile bootstrap failed while %s: %s%n", phase, diagnostic(failure));
             return classifyInputFailure(failure, diagnostics);
         } catch (IllegalArgumentException failure) {
+            diagnostics.printf("Profile bootstrap failed while %s: %s%n", phase, diagnostic(failure));
             diagnostics.println("Profile bootstrap input is invalid; earlier profiles may already be registered");
             return PkiExitCodes.VALIDATION_OR_POLICY;
         } catch (Exception failure) {
             // Provider exceptions and profile contents are deliberately excluded from diagnostics.
-            diagnostics.println("Profile bootstrap failed; inspect persisted profiles before restarting");
+            diagnostics.printf("Profile bootstrap failed while %s: %s%n", phase, diagnostic(failure));
+            diagnostics.println("Inspect persisted profiles before restarting");
             return PkiExitCodes.RESOURCE_FAILURE;
         }
         return PkiExitCodes.SUCCESS;
@@ -175,7 +195,78 @@ public final class PkiProfileBootstrap {
     private static PkiOperationResult execute(PkiSession session, PkiOperation operation) {
         PkiOperationOutcome outcome = session.operations().execute(operation, CancellationSignal.NONE);
         if (outcome instanceof PkiOperationOutcome.Completed completed) { return completed.result(); }
-        throw new IllegalStateException("Profile bootstrap operation did not complete");
+        if (outcome instanceof PkiOperationOutcome.Failed failed) {
+            throw new BootstrapOperationFailure(operation.name() + " failed: "
+                    + failed.classification() + " (" + failed.code() + ")");
+        }
+        throw new BootstrapOperationFailure(operation.name() + " returned an unexpected pending outcome");
+    }
+
+    /** Reports bounded filesystem and detached domain failure details, without raw provider exception text. */
+    private static String diagnostic(Throwable failure) {
+        Throwable cause = failure;
+        for (int depth = 0; depth < MAXIMUM_CAUSE_DEPTH && cause != null; depth++) {
+            String reason = safeReason(cause);
+            if (reason != null) {
+                return reason;
+            }
+            cause = cause.getCause();
+        }
+        return failure.getClass().getSimpleName() + "; check the configured paths, permissions and store ownership";
+    }
+
+    private static String safeReason(Throwable failure) {
+        return switch (failure) {
+            case AccessDeniedException denied -> "Permission denied: " + printable(denied.getFile());
+            case NoSuchFileException missing -> "File or directory does not exist: " + printable(missing.getFile());
+            case NotDirectoryException directory -> "Expected a directory: " + printable(directory.getFile());
+            case InvalidPathException ignored -> "Invalid filesystem path syntax";
+            case FileSystemException filesystem -> filesystem.getClass().getSimpleName() + ": "
+                    + printable(filesystem.getFile());
+            case BootstrapInputFailure input -> input.getMessage();
+            case BootstrapOperationFailure operation -> operation.getMessage();
+            case PkiFailureException domain -> domain.failure().classification() + " (" + domain.failure().code() + ")";
+            case PkiException domain -> domain.failureReason().map(reason -> reason.externalSafe()
+                    ? reason.classification() + " (" + reason + ")" : reason.classification().toString()).orElse(null);
+            default -> knownReason(failure.getMessage());
+        };
+    }
+
+    // These are fixed diagnostics emitted by the existing filesystem store or bounded CLI reader.
+    // Do not surface arbitrary exception messages from providers or profile documents.
+    private static String knownReason(String message) {
+        if (message == null) {
+            return null;
+        }
+        return switch (message) {
+            case "Filesystem store ownership unavailable: code=STORE_ALREADY_OPEN" -> "STORE_ALREADY_OPEN: another process owns the store";
+            case "Filesystem store format unsupported: code=STORE_FORMAT_UNSUPPORTED" -> "STORE_FORMAT_UNSUPPORTED: existing store format is incompatible";
+            case "CLI input file is invalid" -> "Input must be a regular file within the permitted size limit";
+            case "CLI input file is too large" -> "Input exceeds the permitted size limit";
+            case "Local CLI configuration fields or version are invalid" -> "Local bootstrap configuration fields or schema version are invalid";
+            default -> null;
+        };
+    }
+
+    private static String printable(String value) {
+        if (value == null) {
+            return "unknown path";
+        }
+        String bounded = value.length() > MAXIMUM_DIAGNOSTIC_LENGTH
+                ? value.substring(0, MAXIMUM_DIAGNOSTIC_LENGTH) + "..." : value;
+        return bounded.replaceAll("[\\p{Cntrl}\\u2028\\u2029]", "?");
+    }
+
+    /** Carries an explicitly authored, non-sensitive bootstrap input diagnostic. */
+    private static final class BootstrapInputFailure extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private BootstrapInputFailure(String message) { super(message); }
+    }
+
+    /** Carries only an operation name and its detached safe failure classification and code. */
+    private static final class BootstrapOperationFailure extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        private BootstrapOperationFailure(String message) { super(message); }
     }
 
     private static String bootstrapSha256Hex(byte[] data) {
@@ -187,11 +278,18 @@ public final class PkiProfileBootstrap {
     }
 
     private static void requireBootstrapConfiguration(LocalPkiSessionConfiguration configuration, String storeDirectory) {
-        if (!"fs".equals(configuration.store().backendId()) || configuration.signing().isPresent()
-                || !configuration.publishers().isEmpty()
-                || !Path.of(configuration.store().require("root")).toAbsolutePath().normalize()
-                        .equals(Path.of(storeDirectory).toAbsolutePath().normalize())) {
-            throw new IllegalArgumentException("Invalid bootstrap configuration");
+        if (!"fs".equals(configuration.store().backendId())) {
+            throw new BootstrapInputFailure("Bootstrap store.provider must be fs");
+        }
+        if (configuration.signing().isPresent() || !configuration.publishers().isEmpty()) {
+            throw new BootstrapInputFailure("Bootstrap configuration must not enable signing or publishers");
+        }
+        if (configuration.store().get("root").filter(root -> !root.isBlank()).isEmpty()) {
+            throw new BootstrapInputFailure("Bootstrap store.properties.root is required");
+        }
+        if (!Path.of(configuration.store().require("root")).toAbsolutePath().normalize()
+                .equals(Path.of(storeDirectory).toAbsolutePath().normalize())) {
+            throw new BootstrapInputFailure("Bootstrap store.properties.root must match --store-dir");
         }
     }
 }
