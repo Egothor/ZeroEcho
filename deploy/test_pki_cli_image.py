@@ -74,7 +74,9 @@ class Harness:
             environment.update(ZEROECHO_APP_HOME=str(APP), ZEROECHO_PKI_STATE_DIR=str(self.state),
                                ZEROECHO_PROFILES_DIR=str(REPOSITORY / "deploy/pki-server/profiles"))
             if java:
-                command = ["java", "-cp", str(APP / "lib/*"), *arguments]
+                # The scenario verifier uses Java's home-directory owner as its
+                # reference. The smoke workspace belongs to the invoking UID.
+                command = ["java", f"-Duser.home={self.output}", "-cp", str(APP / "lib/*"), *arguments]
             else:
                 command = [sys.executable, str(REPOSITORY / "deploy/pki-cli/entrypoint.py"), *arguments]
         else:
@@ -91,7 +93,10 @@ class Harness:
             for name in settings:
                 command.extend(["-e", name])
             if java:
-                command.extend(["--entrypoint", "java", self.image, "-cp", "/opt/zeroecho/app/lib/*", *arguments])
+                # An arbitrary numeric container UID may have no passwd entry.
+                # /work is its private, caller-owned bind mount in this test.
+                command.extend(["--entrypoint", "java", self.image, "-Duser.home=/work",
+                                "-cp", "/opt/zeroecho/app/lib/*", *arguments])
             else:
                 command.extend([self.image, *arguments])
         if applicant:
@@ -105,11 +110,17 @@ class Harness:
 
 
 def require_pem_matches_der(directory, basename, label):
-    """Check that the PEM encoding contains the exported exact DER bytes."""
-    pem = (directory / f"{basename}.pem").read_text()
+    """Check caller ownership, private permissions and identical PEM and DER bytes."""
+    pem_path = directory / f"{basename}.pem"
+    der_path = directory / f"{basename}.der"
+    for path in (pem_path, der_path):
+        attributes = path.stat()
+        assert attributes.st_uid == os.getuid(), f"Unexpected file owner: {path} (UID {attributes.st_uid})"
+        assert attributes.st_mode & 0o777 == 0o600, f"Expected mode 0600: {path}"
+    pem = pem_path.read_text()
     assert pem.startswith(f"-----BEGIN {label}-----\n")
     assert pem.endswith(f"-----END {label}-----\n")
-    der = (directory / f"{basename}.der").read_bytes()
+    der = der_path.read_bytes()
     assert base64.b64decode("".join(pem.splitlines()[1:-1]), validate=True) == der
     return der
 
