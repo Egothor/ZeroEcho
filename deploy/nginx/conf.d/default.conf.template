@@ -40,6 +40,7 @@
 # Configurable via environment:
 #   NGINX_SERVER_NAME  public UI hostname (e.g. pki.example.com)
 #   NGINX_HTTPS_PORT   TLS listen port inside the container (default 8443)
+#   NGINX_PUBLIC_HTTPS_PORT public TLS port used by HTTP redirects
 #   PKI_UPSTREAM       pki-server admin host:port (e.g. pki-server:8443)
 #   PKI_PUBLIC_UPSTREAM explicit public listener host:port; disabled default 127.0.0.1:9
 #   PKI_PROXY_SSL_NAME SNI / cert name expected on the pki-server TLS cert
@@ -61,7 +62,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ${NGINX_SERVER_NAME};
-    return 308 https://$host$request_uri;
+    return 308 https://$host:${NGINX_PUBLIC_HTTPS_PORT}$request_uri;
 }
 
 server {

@@ -128,3 +128,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: gh release create "$RELEASE_TAG" app/build/distributions/*.tar app/build/distributions/*.zip --verify-tag --generate-notes
+
+  container-images:
+    needs: release
+    if: vars.ZEROECHO_PUBLISH_RELEASE_IMAGES == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/container-images.yml

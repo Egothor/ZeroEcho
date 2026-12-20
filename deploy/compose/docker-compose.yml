@@ -39,8 +39,8 @@
 # deploy/README.md and documentation/deployment/requirements.md). Secrets are passed
 # ONLY via environment variables; nothing secret is baked into an image.
 #
-# Fill in host paths and secrets via deploy/.env (copy from deploy/.env.example).
-# NOT run/validated with a container engine here — YAML parse-checked only.
+# Fill in host paths and secrets using compose-settings.example and --env-file.
+# For registry images, pull the selected pair and start with --no-build.
 ###############################################################################
 name: zeroecho-pki
 
@@ -49,7 +49,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/pki-server/Dockerfile
-    image: zeroecho/pki-server:latest
+      args:
+        ZEROECHO_BUILD_VERSION: "${ZEROECHO_BUILD_VERSION:-0.0.0-LOCAL}"
+    image: "${ZEROECHO_PKI_SERVER_IMAGE:-zeroecho/pki-server:latest}"
     restart: unless-stopped
     # No published ports: only nginx (same private network) reaches the admin
     # listener. Expose is documentation-only.
@@ -59,10 +61,10 @@ services:
       # Keyring unlock + TLS store passwords are resolved BY NAME from the
       # process environment (see server-config.json *PasswordEnvironment fields
       # and runtime.keyUnlockEnvironmentVariable).
-      ZEROECHO_KEYRING_PASSWORD: "${ZEROECHO_KEYRING_PASSWORD:?set in .env}"
-      ZEROECHO_TLS_KEYSTORE_PASSWORD: "${ZEROECHO_TLS_KEYSTORE_PASSWORD:?set in .env}"
-      ZEROECHO_PROXY_TRUSTSTORE_PASSWORD: "${ZEROECHO_PROXY_TRUSTSTORE_PASSWORD:?set in .env}"
-      ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD: "${ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD:?set in .env}"
+      ZEROECHO_KEYRING_PASSWORD: "${ZEROECHO_KEYRING_PASSWORD:?set in private settings}"
+      ZEROECHO_TLS_KEYSTORE_PASSWORD: "${ZEROECHO_TLS_KEYSTORE_PASSWORD:?set in private settings}"
+      ZEROECHO_PROXY_TRUSTSTORE_PASSWORD: "${ZEROECHO_PROXY_TRUSTSTORE_PASSWORD:?set in private settings}"
+      ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD: "${ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD:?set in private settings}"
       # Paths the entrypoint uses (defaults match the image; override if needed).
       ZEROECHO_SERVER_CONFIG: /etc/zeroecho/server-config.json
       ZEROECHO_PROFILE_BOOTSTRAP_CONFIG: /etc/zeroecho/profile-bootstrap.json
@@ -98,10 +100,10 @@ services:
         target: /etc/zeroecho/health
         read_only: true
       # Persistent state. Store and keyring are SEPARATE volumes on purpose.
-      - store:/var/lib/zeroecho/store-container
-      - keyring:/var/lib/zeroecho/keyring
-      - artifacts:/var/lib/zeroecho/artifacts
-      - audit:/var/lib/zeroecho/audit
+      - "${ZEROECHO_STORE_SOURCE:-store}:/var/lib/zeroecho/store-container:rw${ZEROECHO_SELINUX_SUFFIX:-}"
+      - "${ZEROECHO_KEYRING_SOURCE:-keyring}:/var/lib/zeroecho/keyring:rw${ZEROECHO_SELINUX_SUFFIX:-}"
+      - "${ZEROECHO_ARTIFACTS_SOURCE:-artifacts}:/var/lib/zeroecho/artifacts:rw${ZEROECHO_SELINUX_SUFFIX:-}"
+      - "${ZEROECHO_AUDIT_SOURCE:-audit}:/var/lib/zeroecho/audit:rw${ZEROECHO_SELINUX_SUFFIX:-}"
     # The image already runs as the non-root 'zeroecho' user (uid 10001).
     read_only: false
     tmpfs:
@@ -131,17 +133,20 @@ services:
     build:
       context: ../..
       dockerfile: deploy/nginx/Dockerfile
-    image: zeroecho/pki-nginx:latest
+      args:
+        ZEROECHO_BUILD_VERSION: "${ZEROECHO_BUILD_VERSION:-0.0.0-LOCAL}"
+    image: "${ZEROECHO_PKI_NGINX_IMAGE:-zeroecho/pki-nginx:latest}"
     restart: unless-stopped
     depends_on:
       pki-server:
         condition: service_healthy
     ports:
-      - "${NGINX_PUBLISH_HTTPS:-8443}:8443"
-      - "${NGINX_PUBLISH_HTTP:-8080}:80"
+      - "${NGINX_PUBLISH_ADDRESS:-0.0.0.0}:${NGINX_PUBLISH_HTTPS:-8443}:8443"
+      - "${NGINX_PUBLISH_ADDRESS:-0.0.0.0}:${NGINX_PUBLISH_HTTP:-8080}:80"
     environment:
       NGINX_SERVER_NAME: "${NGINX_SERVER_NAME:?public UI hostname}"
       NGINX_HTTPS_PORT: "8443"
+      NGINX_PUBLIC_HTTPS_PORT: "${NGINX_PUBLISH_HTTPS:-8443}"
       PKI_UPSTREAM: "pki-server:8443"
       PKI_PROXY_SSL_NAME: "${PKI_PROXY_SSL_NAME:-zeroecho-admin}"
     volumes:
@@ -172,7 +177,8 @@ networks:
   pki:
     driver: bridge
 
-# Named volumes. On first mount of an EMPTY named volume, Docker copies the
+# Default named volumes. An absolute *_SOURCE path selects a host bind mount.
+# On first mount of an EMPTY named volume, Docker copies the
 # image's directory ownership (uid 10001 / mode 0700 for store & keyring), so the
 # non-root server can write. Back these with durable, POSIX storage in
 # production (see deploy/README.md for persistence guidance).

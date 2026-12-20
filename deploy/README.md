@@ -50,7 +50,7 @@ administrator browser  --mTLS-->  nginx (edge)  --mTLS-->  pki-server (admin lis
 ```
 deploy/
   README.md                      # this file — the data/config contract
-  .env.example                   # every env var / secret a deployer sets
+  .env.example                   # historical environment template
   smoke-test.sh                  # host wrapper for packaged remote CLI smoke
   smoke_test.py                  # bounded readiness + once-only issuance
   pki-server/
@@ -67,6 +67,7 @@ deploy/
       client_cert.js             # PEM -> RFC 9440 :base64(DER): converter
   compose/
     docker-compose.yml           # pki-server + nginx, volumes, secrets, healthchecks
+    compose-settings.example     # settings template for source or published images
   k8s/
     00-namespace-config.yaml     # Namespace, ConfigMaps, Secrets
     10-pki-server.yaml           # StatefulSet (PVCs) + headless Service
@@ -130,8 +131,8 @@ user.
 ### Environment variables / secrets
 
 Secrets are **passwords-by-env only** — `server-config.json` contains just the
-*names* of these variables, never the values. See `.env.example` for the full
-set. Core ones:
+*names* of these variables, never the values. See `compose/compose-settings.example` for the Compose
+settings. Core ones:
 
 | Variable | Consumed by | Purpose |
 |---|---|---|
@@ -284,12 +285,12 @@ exit semantics.
 The store location is **configuration + a mounted volume**, never baked into the
 image. To move it:
 
-* **Compose:** the named volume `store` maps to `/var/lib/zeroecho/store-container`. To use
-  a specific host path or external volume, replace the `store:` named volume with
-  a bind mount (`- type: bind, source: /data/zeroecho/store, target:
-  /var/lib/zeroecho/store-container`) — `chown 10001` and `chmod 700` it first — or declare
-  the named volume as `external: true`. No image rebuild is needed; the config's
-  `store.properties.root` already points at `/var/lib/zeroecho/store-container/store`.
+* **Compose:** set `ZEROECHO_STORE_SOURCE` to an absolute host directory, or
+  leave it unset to use the project-named `store` volume. Use the same pattern for
+  `ZEROECHO_KEYRING_SOURCE`, `ZEROECHO_ARTIFACTS_SOURCE` and `ZEROECHO_AUDIT_SOURCE`.
+  Prepare directory ownership and permissions for the running user's namespace.
+  See the [installation guide](../documentation/deployment/containers.md) for
+  rootful and rootless procedures.
 * **Kubernetes:** the `store` `volumeClaimTemplate` binds a PVC to
   `/var/lib/zeroecho/store-container`. Set `storageClassName` to a POSIX class, or
   pre-provision the PV. `server-config.json` (ConfigMap) points `root` at the
@@ -317,18 +318,22 @@ For source-built containers, provision TLS, server mappings/grants, the keyring
 and secrets, then:
 
 ```sh
-cp deploy/.env.example deploy/.env
-# Edit deploy/.env and the mounted configurations before starting.
-docker compose --env-file deploy/.env -f deploy/compose/docker-compose.yml up -d --build
+umask 077
+mkdir -p "$HOME/.config/zeroecho"
+SETTINGS="$HOME/.config/zeroecho/compose-settings.conf"
+cp deploy/compose/compose-settings.example "$SETTINGS"
+# Edit the settings, choose the local image names, and provision the mounted files.
+export ZEROECHO_PKI_SERVER_IMAGE=zeroecho/pki-server:latest
+export ZEROECHO_PKI_NGINX_IMAGE=zeroecho/pki-nginx:latest
+docker compose --env-file "$SETTINGS" -f deploy/compose/docker-compose.yml up -d --build
 ```
 
-The explicit `--env-file` is required because Compose otherwise looks for `.env`
-in its default project environment. Relative bind-source values in this file
-resolve from `deploy/compose/`, not from the `.env` file. The shipped values use
-`../config`, `../tls` and `../pki-server` to address directories under `deploy/`;
-absolute host paths are also accepted. Keep a filled-in `.env` private and outside
-version control. Containers receive only the required secrets via environment
-references; private TLS/keyring material is mounted or provisioned in its volumes.
+The explicit `--env-file` selects your private settings file. Relative bind sources
+starting with `./` or `../` resolve from `deploy/compose/`; absolute host paths
+are recommended. The image variables can instead select a matching published GHCR
+pair. Pull both images and start with `up -d --no-build`. See the
+[container installation guide](../documentation/deployment/containers.md) for
+Docker, Podman, Docker Compose and Podman Compose commands.
 
 Both Dockerfiles also have actual `prebuilt` targets. Populate a fresh staging
 directory at repository-root `context/` with the *contents* of the built artifacts:
@@ -340,7 +345,7 @@ cp -a pki-server/build/install/zeroecho-pki-server/. context/pki-server/
 cp -a pki-frontend/dist/. context/frontend/
 docker build --target prebuilt -f deploy/pki-server/Dockerfile -t zeroecho/pki-server:latest .
 docker build --target prebuilt -f deploy/nginx/Dockerfile -t zeroecho/pki-nginx:latest .
-docker compose --env-file deploy/.env -f deploy/compose/docker-compose.yml up -d --no-build
+docker compose --env-file "$SETTINGS" -f deploy/compose/docker-compose.yml up -d --no-build
 ```
 
 `prebuilt` depends only on the shared runtime base, not on the source build stage.

@@ -54,6 +54,7 @@ and Secrets.
 | Mount | Source | Purpose |
 |---|---|---|
 | `/etc/zeroecho/server-config.json` | operator file or ConfigMap | The strict versioned server configuration. Validated by `--validate-config` at start-up (fail-fast). |
+| `/etc/zeroecho/profile-bootstrap.json` | operator file or ConfigMap | Local profile bootstrap configuration, sharing the server store and audit paths. |
 | `/etc/zeroecho/profiles/` | operator directory or ConfigMap | One certificate-profile document per file. Reconciled at start-up. |
 | TLS material directory | operator directory or Secret | The server's own PKCS#12 stores, referenced from the server configuration. Mounted at `/var/lib/zeroecho/tls/` in the Compose stack and `/etc/zeroecho/tls/` on Kubernetes. |
 | `/etc/zeroecho/health/` | operator directory or Secret | The health-probe client identity used by the container and probe checks. |
@@ -114,7 +115,7 @@ catch mistakes early; a non-zero exit means the server would refuse to start.
 
 Every password reaches the server **only** through the process environment. The
 server configuration names the variable; the value never appears in the image or in
-any file on disk. The variable name must match the pattern `[A-Z][A-Z0-9_]{0,127}`.
+the server configuration itself. The variable name must match the pattern `[A-Z][A-Z0-9_]{0,127}`.
 
 | Variable | Consumed by | Purpose |
 |---|---|---|
@@ -124,30 +125,13 @@ any file on disk. The variable name must match the pattern `[A-Z][A-Z0-9_]{0,127
 | `ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD` | `administrativeClientTrust.trustStorePasswordEnvironment` | Password for the trust store that validates the forwarded administrator leaf. |
 | `ZEROECHO_PUBLISHER_SECRETS_PASSWORD` | `runtime.publisherSecretsEnvironmentVariable` | Unlocks the publisher secrets store for CLASSIC and HYBRID protection profiles. |
 
-In Compose these come from `deploy/.env`; on Kubernetes they come from a Secret
-projected with `envFrom`. The environment template also carries the host paths and
-edge settings:
-
-```bash
-# Secrets (passwords-by-env). Never commit a filled-in .env.
-ZEROECHO_KEYRING_PASSWORD=change-me-keyring
-ZEROECHO_TLS_KEYSTORE_PASSWORD=change-me-tls-keystore
-ZEROECHO_PROXY_TRUSTSTORE_PASSWORD=change-me-proxy-truststore
-ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD=change-me-admin-truststore
-
-# Host paths mounted read-only into pki-server.
-ZEROECHO_SERVER_CONFIG_FILE=./config/server-config.json
-ZEROECHO_PROFILES_HOST_DIR=./config/profiles
-ZEROECHO_TLS_HOST_DIR=./tls/server
-ZEROECHO_HEALTH_HOST_DIR=./tls/health
-
-# nginx edge.
-NGINX_SERVER_NAME=pki.example.com
-PKI_PROXY_SSL_NAME=zeroecho-admin
-NGINX_EDGE_TLS_DIR=./tls/edge
-NGINX_ADMIN_TRUST_DIR=./tls/admin-trust
-NGINX_UPSTREAM_TLS_DIR=./tls/upstream
-```
+For Compose, copy `deploy/compose/compose-settings.example` to a private dotenv
+file outside the checkout, fill in the required values, and pass it with
+`--env-file`. Kubernetes uses Secrets projected into the process environment.
+See [Prepare a Compose installation](containers.md#prepare-a-compose-or-direct-engine-installation)
+for the complete image, storage, TLS, password and edge settings. The populated
+environment file requires owner-only permissions; its contents are visible to
+engine administrators through the environment configuration.
 
 ## TLS and PKCS#12 material
 
@@ -160,6 +144,7 @@ anchors consistent: the edge's browser-mTLS trust bundle and the server's
 | PKI server TLS dir | `server-identity.p12` | Server certificate and key for the admin listener. |
 | PKI server TLS dir | `proxy-transport-trust.p12` | Trusts the edge's transport client certificate (listener client trust). |
 | PKI server TLS dir | `administrators-trust.p12` | Trusts the administrator client certificates forwarded by the edge. |
+| PKI server health dir | `health-client.pem`, `health-client-key.pem`, `health-ca.pem` | Dedicated mTLS health client and server trust bundle. |
 | nginx `/etc/nginx/tls/edge/` | `edge.crt`, `edge.key` | The browser-facing server certificate. |
 | nginx `/etc/nginx/tls/admin-trust/` | `admin-ca-bundle.pem` | CA bundle that browser client certificates must chain to. Same anchors as `administrators-trust.p12`. |
 | nginx `/etc/nginx/tls/upstream/` | `proxy-client.crt`, `proxy-client.key`, `pki-server-ca.pem` | The edge's transport client identity for upstream mutual-TLS, and the CA that verifies the server certificate. |
@@ -191,18 +176,21 @@ underlying storage freely without touching the image or the configuration.
 
 === "Compose"
 
-    The named volume `store` maps to `/var/lib/zeroecho/store-container`. To use a specific
-    host path, replace the named volume with a bind mount — after setting its
-    ownership to uid `10001` and mode `0700` — or declare the named volume as
-    `external: true`. No rebuild is needed; the configuration's store `root`
-    already points at `/var/lib/zeroecho/store-container/store`.
+    Set `ZEROECHO_STORE_SOURCE` to the absolute host directory in your settings
+    file. The default value `store` selects the project-scoped named volume.
+    Set ownership for container uid/gid 10001 in the engine's user namespace and
+    mode `0700`. Keep the actual `store/` child below this mount root.
 
-    ```yaml
-    volumes:
-      - type: bind
-        source: /data/zeroecho/store
-        target: /var/lib/zeroecho/store-container
+    ```dotenv
+    ZEROECHO_STORE_SOURCE=/data/zeroecho/store-container
+    ZEROECHO_KEYRING_SOURCE=/secure/zeroecho/keyring
+    ZEROECHO_ARTIFACTS_SOURCE=/data/zeroecho/artifacts
+    ZEROECHO_AUDIT_SOURCE=/logs/zeroecho/audit
     ```
+
+    Each source can be set independently without editing the Compose YAML.
+    See [directory preparation](containers.md#1-prepare-private-configuration-and-persistent-storage)
+    for the rootful and rootless ownership procedures.
 
 === "Kubernetes"
 

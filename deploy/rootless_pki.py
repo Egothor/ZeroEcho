@@ -344,8 +344,27 @@ def _configuration(root, values, fingerprints):
 
 
 def _image(name, dockerfile):
-    print(f"Building {name} from this checkout (may take several minutes)", flush=True)
-    _run([*PODMAN, "build", "--tag", name, "--file", REPOSITORY / dockerfile, REPOSITORY])
+    """Build locally or pull an explicitly selected image pair; return the local immutable ID."""
+    variables = {"deploy/pki-server/Dockerfile": "ZEROECHO_PKI_SERVER_IMAGE",
+                 "deploy/nginx/Dockerfile": "ZEROECHO_PKI_NGINX_IMAGE"}
+    references = {path: os.environ.get(variable, "") for path, variable in variables.items()}
+    if any(references.values()):
+        if not all(references.values()):
+            raise ValueError("Set both ZEROECHO_PKI_SERVER_IMAGE and ZEROECHO_PKI_NGINX_IMAGE to pull registry images")
+        for reference in references.values():
+            registry, separator, repository = reference.partition("/")
+            qualified = registry == "localhost" or "." in registry or ":" in registry
+            tagged = re.fullmatch(r"[^:@]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})",
+                                 repository.rsplit("/", 1)[-1])
+            if (reference.startswith("-") or not separator or not qualified or not tagged
+                    or any(char.isspace() for char in reference)):
+                raise ValueError("Registry images require fully qualified image references with explicit tags or digests")
+        name = references[dockerfile]
+        print(f"Pulling {name} from the registry", flush=True)
+        _run([*PODMAN, "pull", name])
+    else:
+        print(f"Building {name} from this checkout (may take several minutes)", flush=True)
+        _run([*PODMAN, "build", "--tag", name, "--file", REPOSITORY / dockerfile, REPOSITORY])
     return _run([*PODMAN, "image", "inspect", "--format", "{{.Id}}", name], capture=True).decode().strip()
 
 

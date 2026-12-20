@@ -20,6 +20,11 @@ SPA, and a command-line client for local and remote operations.
 
 ## Run and administer
 
+The container distribution consists of the PKI server and nginx web console.
+See the [container installation guide](documentation/deployment/containers.md) for
+published GHCR images, Podman/Docker and Compose installation, storage configuration,
+TLS and initial administration.
+
 Build the distributions with the repository's Java 25 toolchain:
 
 ```bash

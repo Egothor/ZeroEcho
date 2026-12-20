@@ -14,8 +14,9 @@ backs the store and keyring meet the requirements below.
 - **Container runtime:** any OCI-compatible runtime — Docker, Podman, or a
   Kubernetes node runtime such as containerd. The reference stack is expressed as
   a Docker Compose file and as Kubernetes manifests.
-- **Architecture:** the images are built from a standard JRE base and the stock
-  nginx image; build them for the CPU architecture of your target hosts.
+- **Architecture:** GHCR images target `linux/amd64`. The Dockerfiles can be
+  used to build for other architectures where the base images, native modules
+  and dependencies are available.
 
 ## Filesystem guarantees for the store and keyring
 

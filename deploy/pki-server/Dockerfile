@@ -63,7 +63,9 @@ ARG JRE_IMAGE=docker.io/library/eclipse-temurin:25-jre
 # Stage 1a: build the installDist trees from source (default).
 ###############################################################################
 FROM ${JDK_IMAGE} AS build
+# Build-time product version; independent of runtime configuration.
 WORKDIR /src
+ARG ZEROECHO_BUILD_VERSION=0.0.0-LOCAL
 # Copy the whole repository (a .dockerignore should exclude node_modules, .git,
 # build/ and pki-frontend/dist so the context stays small).
 COPY . .
@@ -71,7 +73,7 @@ COPY . .
 # dependency, so this build does not need the frontend toolchain.
 RUN --mount=type=cache,target=/root/.gradle \
     chmod +x ./gradlew && \
-    ./gradlew --no-daemon :pki-server:installDist :app:installDist
+    ./gradlew --no-daemon :pki-server:installDist :app:installDist -PreleaseVersion="${ZEROECHO_BUILD_VERSION}"
 
 ###############################################################################
 # Shared runtime: independent of the source-build stage.

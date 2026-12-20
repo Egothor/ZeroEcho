@@ -23,10 +23,9 @@ service health and client access afterwards.
 - A POSIX local filesystem for persistent state and keyring. The data directory
   must be new and outside this checkout. SELinux mounts use shared `z` labels
   only on the new installation's own directories.
-- Access to container registries and build dependency repositories. The two
-  repository Dockerfiles build Java/Node tooling inside build stages. Every
-  installation builds the current checkout, using the container build cache,
-  and records immutable local image IDs in its service units.
+- Access to the container registry for the selected release images. Source-build
+  installations additionally require access to build dependency repositories.
+  The installer records immutable local image IDs in its service units.
 - A hostname resolving to the host, an available unprivileged HTTPS port, and
   firewall rules appropriate for the chosen published address. The installer
   changes neither DNS, firewall rules, system trust nor user lingering.
@@ -38,6 +37,22 @@ Run as the user who will own the service, **without sudo**:
 ```sh
 ./deploy/rootless-pki.sh install
 ```
+
+To install published images from GHCR, use the matching source checkout and select
+both image references before invoking the installer:
+
+```sh
+read -r -p 'Published image tag: ' TAG
+: "${TAG:?Select a published tag}"
+export ZEROECHO_PKI_SERVER_IMAGE="ghcr.io/egothor/zeroecho-pki-server:$TAG"
+export ZEROECHO_PKI_NGINX_IMAGE="ghcr.io/egothor/zeroecho-pki-nginx:$TAG"
+./deploy/rootless-pki.sh install
+```
+
+Both variables may also contain complete digest references. Authenticate to GHCR
+first if the packages are private. With neither variable set, the installer builds
+both images from the checkout. The installer refuses a partially selected pair.
+See [Container images](containers.md#obtain-a-matching-image-pair).
 
 Add `--hybrid-sdk` only when an administrative SDK listener is intended at fresh
 installation. It is default-disabled and is not an update option. The production
@@ -201,7 +216,8 @@ Run from the reviewed source checkout, as the same service owner:
 ./deploy/rootless-pki.sh update
 ```
 
-This builds both server and frontend from the current checkout, validates the
+This builds both server and frontend from the current checkout, or pulls the
+matching registry references selected by the two image variables above. It validates the
 existing configuration with the new server, snapshots the manager, manifest and
 unit files under `updates/<id>/`, then restarts the exact installation services
 with immutable new image IDs. Configuration, TLS/client certificates, secrets,

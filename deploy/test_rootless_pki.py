@@ -52,6 +52,35 @@ def _values(directory):
     return values
 
 
+class ImageSelectionTest(unittest.TestCase):
+    def test_default_builds_local_image_and_pins_id(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(installer, "_run", side_effect=[b"", b"sha256:abc\n"]) as run:
+            self.assertEqual("sha256:abc", installer._image("local", "deploy/pki-server/Dockerfile"))
+        self.assertIn("build", run.call_args_list[0].args[0])
+        self.assertEqual("local", run.call_args_list[1].args[0][-1])
+
+    def test_registry_pair_pulls_each_reference_and_pins_id(self):
+        references = {"ZEROECHO_PKI_SERVER_IMAGE": "ghcr.io/egothor/zeroecho-pki-server:1.2.3",
+                      "ZEROECHO_PKI_NGINX_IMAGE": "ghcr.io/egothor/zeroecho-pki-nginx@sha256:" + "a" * 64}
+        with patch.dict(os.environ, references, clear=True):
+            for variable, dockerfile in (("ZEROECHO_PKI_SERVER_IMAGE", "deploy/pki-server/Dockerfile"),
+                                         ("ZEROECHO_PKI_NGINX_IMAGE", "deploy/nginx/Dockerfile")):
+                with patch.object(installer, "_run", side_effect=[b"", b"sha256:def\n"]) as run:
+                    self.assertEqual("sha256:def", installer._image("local", dockerfile))
+                    self.assertEqual([*installer.PODMAN, "pull", references[variable]], run.call_args_list[0].args[0])
+                    self.assertEqual(references[variable], run.call_args_list[1].args[0][-1])
+
+    def test_incomplete_or_invalid_pair_is_refused_before_pull(self):
+        for edge in ("", "--bad/image", "invalid image/name", "nginx", "owner/image:1.2.3", "ghcr.io/owner/image", "ghcr.io/owner/image:",
+                     "ghcr.io/owner/image@sha256:abc"):
+            with self.subTest(edge=edge), patch.dict(os.environ, {
+                    "ZEROECHO_PKI_SERVER_IMAGE": "ghcr.io/egothor/zeroecho-pki-server:1.2.3",
+                    "ZEROECHO_PKI_NGINX_IMAGE": edge}, clear=True), patch.object(installer, "_run") as run:
+                with self.assertRaises(ValueError):
+                    installer._image("local", "deploy/pki-server/Dockerfile")
+                run.assert_not_called()
+
+
 class ValidationTest(unittest.TestCase):
     def test_passwords_accept_eight_characters_and_reject_seven(self):
         with tempfile.TemporaryDirectory() as parent:

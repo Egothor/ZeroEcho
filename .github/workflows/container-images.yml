@@ -1,0 +1,155 @@
+# Copyright (C) 2026, Leo Galambos
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without modification,
+# are permitted provided that the following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice, this
+#    list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+#
+# 3. All advertising materials mentioning features or use of this software must
+#    display the following acknowledgement:
+#    This product includes software developed by the Egothor project.
+#
+# 4. Neither the name of the copyright holder nor the names of its contributors
+#    may be used to endorse or promote products derived from this software without
+#    specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+# WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+# ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+# LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+# ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+# SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+name: Publish container images
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: container-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select image names and version
+        id: images
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # Manual builds are uniquely tagged, even when dispatched on a release tag.
+          if [[ "$EVENT_NAME" == push ]]; then
+            test "$REF_TYPE" = tag
+            tag=$(python3 tools/prepare_central_bundle.py --tag "$REF_NAME")
+            version="$tag"
+          else
+            tag="manual-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            version="0.0.0-$tag"
+          fi
+          prefix="ghcr.io/${REPOSITORY,,}"
+          echo "server=$prefix-pki-server:$tag" >> "$GITHUB_OUTPUT"
+          echo "nginx=$prefix-pki-nginx:$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Source revision: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate distribution configuration and publishing contracts
+        run: |
+          python3 -m unittest discover -s deploy -p test_compose_distribution.py
+          python3 -m unittest discover -s tools -p test_container_image_workflow.py
+      - uses: docker/setup-buildx-action@v3
+      - name: Build server and web images
+        env:
+          SERVER_IMAGE: ${{ steps.images.outputs.server }}
+          NGINX_IMAGE: ${{ steps.images.outputs.nginx }}
+          VERSION: ${{ steps.images.outputs.version }}
+        run: |
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          docs_url="$source_url/blob/$GITHUB_SHA/documentation/deployment/containers.md"
+          labels=(--label "org.opencontainers.image.source=$source_url"
+                  --label "org.opencontainers.image.documentation=$docs_url"
+                  --label "org.opencontainers.image.revision=$GITHUB_SHA"
+                  --label "org.opencontainers.image.version=$VERSION"
+                  --label "org.opencontainers.image.licenses=LicenseRef-ZeroEcho-Binary")
+          docker buildx build --load --platform linux/amd64 --target runtime \
+            --build-arg "ZEROECHO_BUILD_VERSION=$VERSION" "${labels[@]}" \
+            --label "org.opencontainers.image.title=ZeroEcho PKI Server" \
+            --label "org.opencontainers.image.description=ZeroEcho administrative PKI HTTPS server and deployment CLI. See the linked container installation guide. This product includes software developed by the Egothor project." \
+            -f deploy/pki-server/Dockerfile -t "$SERVER_IMAGE" .
+          docker buildx build --load --platform linux/amd64 --target runtime \
+            --build-arg "ZEROECHO_BUILD_VERSION=$VERSION" "${labels[@]}" \
+            --label "org.opencontainers.image.title=ZeroEcho PKI Web Console" \
+            --label "org.opencontainers.image.description=ZeroEcho web console and nginx mutual-TLS edge. Deploy with the matching PKI server image. This product includes software developed by the Egothor project." \
+            -f deploy/nginx/Dockerfile -t "$NGINX_IMAGE" .
+      - name: Authenticate to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish both built images
+        env:
+          SERVER_IMAGE: ${{ steps.images.outputs.server }}
+          NGINX_IMAGE: ${{ steps.images.outputs.nginx }}
+          VERSION: ${{ steps.images.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          pending=()
+          # Check both release tags before pushing. Resume a partial publication
+          # only when the retained image records this exact release and revision.
+          for image in "$SERVER_IMAGE" "$NGINX_IMAGE"; do
+            if [[ "$EVENT_NAME" != push ]]; then
+              pending+=("$image")
+            elif output=$(docker pull "$image" 2>&1); then
+              revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+              version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+              if [[ "$revision" != "$GITHUB_SHA" || "$version" != "$VERSION" ]]; then
+                echo "Existing release image has different version or revision: $image" >&2
+                exit 1
+              fi
+              echo "Retaining already published release image $image"
+            else
+              case "$output" in
+                *"manifest unknown"*|*"name unknown"*|*"failed to resolve reference \"$image\": $image: not found"*) pending+=("$image") ;;
+                *) echo "$output" >&2; exit 1 ;;
+              esac
+            fi
+          done
+          for image in "${pending[@]}"; do
+            docker push "$image"
+          done
+          for image in "$SERVER_IMAGE" "$NGINX_IMAGE"; do
+            digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image")
+            digest=""
+            while IFS= read -r candidate; do
+              if [[ "$candidate" == "${image%:*}"@sha256:* ]]; then
+                digest="$candidate"
+                break
+              fi
+            done <<< "$digests"
+            test -n "$digest"
+            remote=$(docker buildx imagetools inspect "$image")
+            remote_digest=$(awk '$1 == "Digest:" { print $2; exit }' <<< "$remote")
+            test "$remote_digest" = "${digest##*@}"
+            printf -- '- `%s` (`%s`)\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo 'Install using the matching image references and the container deployment guide.' >> "$GITHUB_STEP_SUMMARY"

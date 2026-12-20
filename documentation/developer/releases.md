@@ -56,3 +56,61 @@ If Central rejects the upload, inspect the validation result for that deployment
 before retrying. A published Central version cannot be overwritten or removed
 through this workflow. Publish corrections under a new version and update the
 GitHub release notes with the compatibility impact and required upgrade actions.
+
+## Publish container images
+
+The `Publish container images` workflow builds the two production `runtime`
+targets (`linux/amd64`) and publishes them to:
+
+- `ghcr.io/egothor/zeroecho-pki-server`
+- `ghcr.io/egothor/zeroecho-pki-nginx`
+
+Initially, run the workflow manually from GitHub Actions, or from the repository
+with an authenticated GitHub CLI:
+
+```sh
+gh workflow run container-images.yml --ref main
+gh run list --workflow container-images.yml
+```
+
+After selecting the run, use `gh run watch RUN_ID --exit-status` and inspect its
+summary for both image tags and digests. Manual runs publish unique tags of the
+form `manual-<commit>-<run-id>-<attempt>` and leave numeric release tags untouched.
+Both images must be built successfully before publication begins. If publication
+fails partway through, confirm both package versions before advertising the pair;
+a new manual run uses a new tag. For a numeric release, a retry of the container
+job retains any already published image whose OCI revision and version match the
+release. A conflicting existing tag or an unclassified registry failure stops
+publication; the workflow never deliberately overwrites that tag.
+
+The job grants `packages: write` and uses the ephemeral `GITHUB_TOKEN` for registry
+login. It attaches OCI title, description, source repository, exact-commit
+installation guide, version, revision and license labels. GitHub Packages uses
+the source label to associate an image with its repository and displays package
+metadata and pull commands. GHCR does not provide a Docker Hub-style editable
+Markdown README field through the container push API; keep the linked installation
+guide current. The package owner should check the first publication in the
+GitHub organization Packages UI, grant this repository Actions access if needed,
+and set both packages to public if anonymous pull is intended. This is a package
+visibility decision separate from workflow permissions.
+
+After qualifying manual publication and installation, enable the repository
+Actions variable `ZEROECHO_PUBLISH_RELEASE_IMAGES` with value `true`:
+
+```sh
+gh variable set ZEROECHO_PUBLISH_RELEASE_IMAGES --body true
+```
+
+Subsequent pushes of `release@x.y.z` run the existing release workflow. Its
+container job calls the same publishing workflow after the GitHub release job
+succeeds, and uses `x.y.z` for both image tags and the Java build version. No
+moving `latest` tag is published. Unset the variable to return to manual-only
+publication:
+
+```sh
+gh variable delete ZEROECHO_PUBLISH_RELEASE_IMAGES
+```
+
+Distribution users choose a matching published pair in the
+[container installation guide](../deployment/containers.md). Verify access to
+both packages and record the two immutable digests before announcing a release.

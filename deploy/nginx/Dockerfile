@@ -52,8 +52,9 @@ ARG JAVA_IMAGE=docker.io/library/eclipse-temurin:25-jdk
 # Generate the authoritative frontend input from Java, independently of Node.
 FROM ${JAVA_IMAGE} AS schema
 WORKDIR /src
+ARG ZEROECHO_BUILD_VERSION=0.0.0-LOCAL
 COPY . .
-RUN --mount=type=cache,target=/root/.gradle ./gradlew :pki-server:generateSchema --no-daemon
+RUN --mount=type=cache,target=/root/.gradle ./gradlew :pki-server:generateSchema --no-daemon -PreleaseVersion="${ZEROECHO_BUILD_VERSION}"
 
 ###############################################################################
 # Stage 1: build the SPA bundle from source with the pinned Node toolchain.
@@ -93,6 +94,7 @@ COPY deploy/nginx/njs/client_cert.js         /etc/nginx/njs/client_cert.js
 ENV NGINX_ENVSUBST_FILTER="^(NGINX_|PKI_)" \
     NGINX_SERVER_NAME="pki.example.com" \
     NGINX_HTTPS_PORT="8443" \
+    NGINX_PUBLIC_HTTPS_PORT="443" \
     PKI_UPSTREAM="pki-server:8443" \
     PKI_PUBLIC_UPSTREAM="127.0.0.1:9" \
     PKI_PROXY_SSL_NAME="zeroecho-admin"

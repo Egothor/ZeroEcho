@@ -97,8 +97,10 @@ volumes carry the state forward.
 === "Compose"
 
     ```bash
-    docker compose -f deploy/compose/docker-compose.yml pull
-    docker compose -f deploy/compose/docker-compose.yml up -d
+    # Select the new matching image references in the private settings file.
+    # Use the same Compose provider, project name and settings path as installation.
+    docker compose --env-file "$SETTINGS" -f deploy/compose/docker-compose.yml pull
+    docker compose --env-file "$SETTINGS" -f deploy/compose/docker-compose.yml up -d --no-build
     ```
 
     The server receives `SIGTERM` and runs its graceful-shutdown hook before the
