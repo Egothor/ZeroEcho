@@ -96,7 +96,11 @@ javadoc {
     // options.stylesheetFile = overviewCss
     options.addStringOption("-add-stylesheet", overviewCss.absolutePath)
     
-    options.links("https://www.egothor.org/conflux/javadoc/")
+    // Conflux 1.1.5 exposes one package. Its hosted documentation is non-modular.
+    // Keep the published links while resolving the package index locally.
+    def confluxDocs = file("src/main/javadoc/conflux")
+    inputs.file(new File(confluxDocs, "package-list"))
+    options.linksOffline("https://www.egothor.org/conflux/javadoc/", confluxDocs.absolutePath)
     options.addStringOption('-link-modularity-mismatch', 'info')
     // options.overview = file("src/main/javadoc/overview.html")
 }

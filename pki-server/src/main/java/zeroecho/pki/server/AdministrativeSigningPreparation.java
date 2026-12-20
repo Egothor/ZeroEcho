@@ -33,6 +33,10 @@
  ******************************************************************************/
 package zeroecho.pki.server;
 
+import zeroecho.pki.api.hybrid.sdk.ParsedHybridSdkRequest;
+import zeroecho.pki.api.hybrid.sdk.SdkIssuanceApproval;
+import zeroecho.pki.application.IssuanceExecutionEvidence;
+import zeroecho.pki.server.enrollment.GeneratedCsrSubmissions;
 import java.util.Optional;
 import zeroecho.core.io.CancellationSignal;
 import zeroecho.pki.api.audit.AccessContext;
@@ -91,13 +95,13 @@ final class AdministrativeSigningPreparation {
                 prepared = ((zeroecho.pki.api.issuance.CorrelatedIssuancePreparation.Prepared)correlated).prepared();
             } else if (signing.operation() instanceof PkiSigningOperation.IssueCredential issue
                     && issue.requestId().value().startsWith("gcsr:")) {
-                var bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(),
+                GeneratedCsrSubmissions.Issuance bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(),
                         issue.issuerCaId(), issue.profileId());
-                var evidence = realm.gateway().administrativeSigningEvidence(admission);
+                Optional<IssuanceExecutionEvidence> evidence = realm.gateway().administrativeSigningEvidence(admission);
                 zeroecho.pki.api.issuance.CorrelatedIssuancePreparation correlated;
                 if (bound.hybridProof().isPresent()) {
-                    var parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
-                    var approval = bound.hybridProof().orElseThrow().approval(realm.session(), access,
+                    ParsedHybridSdkRequest parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
+                    SdkIssuanceApproval approval = bound.hybridProof().orElseThrow().approval(realm.session(), access,
                             bound.command().request(), parsed);
                     correlated = signingService.get().prepareSdk(access, bound.command(), parsed, approval, evidence, cancellation);
                 } else {
@@ -112,7 +116,7 @@ final class AdministrativeSigningPreparation {
                 PkiSigningOperation operation=HybridSdkIssuerResolver.issue(request);
                 zeroecho.pki.application.PkiSigningCommands commands=realm.session().signingCommands().orElseThrow();
                 zeroecho.pki.api.hybrid.sdk.SdkIssuancePreview preview=commands.previewSdk(operation,access,input.subject(),Optional.of(HybridSdkIssuerResolver.frozenValidity(input.target())),cancellation);
-                zeroecho.pki.api.hybrid.sdk.SdkIssuanceApproval proof=new zeroecho.pki.api.hybrid.sdk.SdkIssuanceApproval(preview,input.primaryFrame(),input.target(),
+                SdkIssuanceApproval proof=new SdkIssuanceApproval(preview,input.primaryFrame(),input.target(),
                         input.primaryProof(),input.alternativeProof(),input.proofCommitment(),input.acceptedAt());
                 prepared=commands.prepareSdk(operation,access,input.subject(),proof,realm.gateway().administrativeSigningEvidence(admission),cancellation);
             } else {

@@ -42,30 +42,30 @@ import java.nio.ByteBuffer;
  */
 final class Sel32Transport {
 
-    static final int HEADER_BYTES = 28;
-    static final int HEADER_BITS = HEADER_BYTES * Byte.SIZE;
+    /* package */ static final int HEADER_BYTES = 28;
+    /* package */ static final int HEADER_BITS = HEADER_BYTES * Byte.SIZE;
 
     private static final int MAGIC = 0x5A533332;
     private static final int VERSION = 1;
 
     /** Encoder parameters and the inflated overflow bit-plane. */
-    record Frame(int reservedRows, int mode, int predictor, int threshold, int tau,
+    /* package */ record Frame(int reservedRows, int mode, int predictor, int threshold, int tau,
                  int payloadLength, int tiles, byte[] map) {}
 
     /** A validated frame and the physical length of its compressed bit-plane. */
-    record Decoded(Frame frame, int compressedMapLength) {}
+    /* package */ record Decoded(Frame frame, int compressedMapLength) {}
 
     private Sel32Transport() {}
 
-    static int reservedIndex(int bitIndex, int width, int height) {
+    /* package */ static int reservedIndex(int bitIndex, int width, int height) {
         return (height - 1 - bitIndex / width) * width + bitIndex % width;
     }
 
-    static byte[] compress(byte[] raw) throws IOException {
+    /* package */ static byte[] compress(byte[] raw) throws IOException {
         return RdhIo.deflate(raw);
     }
 
-    static byte[] encode(byte[] marked, int width, int height, Frame frame, byte[] compressedMap) {
+    /* package */ static byte[] encode(byte[] marked, int width, int height, Frame frame, byte[] compressedMap) {
         byte[] carrier = marked.clone();
         byte[] side = sideStream(frame, compressedMap);
         for (int bit = 0; bit < side.length * Byte.SIZE; bit++) {
@@ -75,7 +75,7 @@ final class Sel32Transport {
         return carrier;
     }
 
-    static long sideSquaredError(byte[] cover, int width, int height, Frame frame, byte[] compressedMap) {
+    /* package */ static long sideSquaredError(byte[] cover, int width, int height, Frame frame, byte[] compressedMap) {
         byte[] side = sideStream(frame, compressedMap);
         long squaredError = 0;
         for (int bit = 0; bit < side.length * Byte.SIZE; bit++) {
@@ -85,7 +85,7 @@ final class Sel32Transport {
         return squaredError;
     }
 
-    static Decoded decode(byte[] marked, int width, int height) throws IOException {
+    /* package */ static Decoded decode(byte[] marked, int width, int height) throws IOException { // NOPMD CyclomaticComplexity - Frame fields and reservations must be validated before inflation.
         if (!Sel32Png.dimensionsSupported(width, height)
                 || marked.length != width * height || marked.length < HEADER_BITS) {
             throw new IOException("Carrier geometry cannot hold the SEL-32 header");
@@ -128,7 +128,7 @@ final class Sel32Transport {
         return new Decoded(frame, (int) compressedLength);
     }
 
-    static void validateUntouched(byte[] marked, byte[] restored, int width, int height,
+    /* package */ static void validateUntouched(byte[] marked, byte[] restored, int width, int height,
                                   int rows, int compressedMapLength) throws IOException {
         int firstUnused = HEADER_BITS + compressedMapLength * Byte.SIZE;
         for (int bit = firstUnused; bit < rows * width; bit++) {

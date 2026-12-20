@@ -71,7 +71,7 @@ import java.util.function.BooleanSupplier;
 /**
  * Single exact-path HTTPS adapter; all PKI execution delegates to the gateway.
  */
-/* default */ final class AdminHttpHandler implements HttpHandler {
+/* default */ final class AdminHttpHandler implements HttpHandler { // NOPMD CyclomaticComplexity - HTTP handler owns the explicit route boundary.
     private static final String SDK_ISSUE = "credential.issue";
 
     private static final String TEXT_SYSTEM = "system";

@@ -95,6 +95,8 @@ jobs:
           path: |
             ${{ runner.temp }}/zeroecho-release-watchdog.log
             **/build/test-results/test/TEST-*.xml
+            **/build/reports/pmd/*.xml
+            **/build/reports/pmd/*.html
           if-no-files-found: warn
       - name: Stage signed Maven publications
         env:

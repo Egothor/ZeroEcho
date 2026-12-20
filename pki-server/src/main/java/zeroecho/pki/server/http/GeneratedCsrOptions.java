@@ -33,6 +33,10 @@
  ******************************************************************************/
 package zeroecho.pki.server.http;
 
+import java.util.Optional;
+import java.util.Set;
+import zeroecho.pki.api.profile.SubjectAlternativeNamePolicy;
+import zeroecho.pki.api.profile.X509AlgorithmBindingPolicy;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -53,12 +57,13 @@ import zeroecho.pkix.csr.ApplicantKeyGeneration;
 final class GeneratedCsrOptions {
     private static final String PRIMARY = "primary";
     private static final String ALTERNATIVE = "alternative";
+    private static final String SPHINCS_PLUS = "SPHINCS+";
 
     private GeneratedCsrOptions() { }
 
-    record Role(String name, List<ApplicantKeyGeneration.Capability> algorithms) { }
+    /* default */ record Role(String name, List<ApplicantKeyGeneration.Capability> algorithms) { }
 
-    static String commitment(GeneratedCsrPolicy.Binding binding) {
+    /* default */ static String commitment(GeneratedCsrPolicy.Binding binding) {
         PkiOperationValue.ObjectValue identity = object(new java.util.TreeMap<>(Map.of(
                 "authorityId", text(binding.target().authorityId().value()),
                 "profileId", text(binding.profile().profileId()),
@@ -75,8 +80,8 @@ final class GeneratedCsrOptions {
         }
     }
 
-    static List<Role> roles(CertificateProfileDefinition definition, X509AlgorithmBindingRegistry registry) {
-        var permitted = definition.leafPolicy().allowedSubjectKeyAlgorithmIds();
+    /* default */ static List<Role> roles(CertificateProfileDefinition definition, X509AlgorithmBindingRegistry registry) {
+        Set<String> permitted = definition.leafPolicy().allowedSubjectKeyAlgorithmIds();
         List<ApplicantKeyGeneration.Capability> primary = ApplicantKeyGeneration.capabilities().stream()
                 .filter(capability -> permitted.contains(capability.family()))
                 .filter(capability -> hasPublicKeyBinding(capability, definition, registry))
@@ -90,21 +95,21 @@ final class GeneratedCsrOptions {
                 && hybrid.subjectKeySource() == HybridCertificateMode.AlternativeSubjectKeySource.REQUEST) {
             // The installed SDK proof verifier defines this applicant proof suite independently
             // from the issuer's outgoing primary and alternative signatures.
-            roles.set(0, new Role(PRIMARY, primary.stream().filter(value -> value.id().equals("ECDSA"))
+            roles.set(0, new Role(PRIMARY, primary.stream().filter(value -> "ECDSA".equals(value.id()))
                     .map(value -> new ApplicantKeyGeneration.Capability(value.id(), value.family(),
                             List.of(new ApplicantKeyGeneration.Parameter("curve", "choice",
                                     List.of("secp384r1"), null, null, null)),
-                            value.signatures().stream().filter(signature -> signature.id().equals("SHA384WITHECDSA")).toList()))
+                            value.signatures().stream().filter(signature -> "SHA384WITHECDSA".equals(signature.id())).toList()))
                     .toList()));
             roles.add(new Role(ALTERNATIVE, ApplicantKeyGeneration.capabilities().stream()
-                    .filter(value -> value.id().equals("ML-DSA-87")).toList()));
+                    .filter(value -> "ML-DSA-87".equals(value.id())).toList()));
         }
         return List.copyOf(roles);
     }
 
-    static PkiOperationValue.ObjectValue selection(GeneratedCsrPolicy.Resolved policy, X509AlgorithmBindingRegistry registry) {
+    /* default */ static PkiOperationValue.ObjectValue selection(GeneratedCsrPolicy.Resolved policy, X509AlgorithmBindingRegistry registry) {
         CertificateProfileDefinition definition = policy.certificateProfile().definition();
-        var sanPolicy = definition.leafPolicy().subjectAlternativeNamePolicy();
+        SubjectAlternativeNamePolicy sanPolicy = definition.leafPolicy().subjectAlternativeNamePolicy();
         return object(Map.of(
                 "policyCommitment", text(commitment(policy.binding())),
                 "roles", list(roles(definition, registry).stream().map(GeneratedCsrOptions::role).toList()),
@@ -115,13 +120,13 @@ final class GeneratedCsrOptions {
                         .map(rule -> object(Map.of("type", text(rule.type().name())))).toList())));
     }
 
-    static void validateChoices(CertificateProfileDefinition definition, List<GeneratedCsrHttpCodec.Key> requested,
+    /* default */ static void validateChoices(CertificateProfileDefinition definition, List<GeneratedCsrHttpCodec.Key> requested,
             List<GeneralName> names, X509AlgorithmBindingRegistry registry) {
         List<Role> roles = roles(definition, registry);
         if (roles.size() != requested.size()) { throw new IllegalArgumentException("Invalid applicant key roles"); }
         for (Role role : roles) {
             GeneratedCsrHttpCodec.Key key = requested.stream().filter(candidate -> role.name().equals(candidate.role()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing applicant key role"));
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing applicant key role")); // NOPMD AvoidInstantiatingObjectsInLoops - Failure allocation happens only for an invalid role.
             boolean allowed = role.algorithms().stream().filter(algorithm -> algorithm.id().equals(key.algorithm()))
                     .anyMatch(algorithm -> algorithm.signatures().stream().anyMatch(signature -> signature.id().equals(key.signature()))
                             && algorithm.parameters().stream().allMatch(parameter -> parameter.choices().isEmpty()
@@ -129,7 +134,7 @@ final class GeneratedCsrOptions {
             if (!allowed) { throw new IllegalArgumentException("Applicant key choice is unavailable"); }
             ApplicantKeyGeneration.validate(key.algorithm(), key.parameters(), key.signature());
         }
-        var sanPolicy = definition.leafPolicy().subjectAlternativeNamePolicy();
+        SubjectAlternativeNamePolicy sanPolicy = definition.leafPolicy().subjectAlternativeNamePolicy();
         if (names.size() < sanPolicy.minimumTotal() || names.size() > sanPolicy.maximumTotal()) {
             throw new IllegalArgumentException("Invalid number of subject alternative names");
         }
@@ -145,14 +150,14 @@ final class GeneratedCsrOptions {
         String oid = switch (capability.family()) {
             case "RSA" -> "1.2.840.113549.1.1.1";
             case "ECDSA" -> "1.2.840.10045.2.1";
-            case "SPHINCS+" -> "1.3.6.1.4.1.31424.1.1.1";
+            case SPHINCS_PLUS -> "1.3.6.1.4.1.31424.1.1.1";
             default -> capability.signatures().getFirst().algorithm().oid();
         };
-        var explicit = definition.algorithmBindingPolicy().subjectPublicKey();
+        Optional<X509AlgorithmBindingPolicy.BindingReference> explicit = definition.algorithmBindingPolicy().subjectPublicKey();
         if (explicit.isPresent()) {
-            var reference = explicit.orElseThrow();
-            var binding = registry.require(reference.bindingId(), reference.semanticCommitment());
-            if (capability.family().equals("SPHINCS+")) {
+            X509AlgorithmBindingPolicy.BindingReference reference = explicit.orElseThrow();
+            X509AlgorithmBinding binding = registry.require(reference.bindingId(), reference.semanticCommitment());
+            if (SPHINCS_PLUS.equals(capability.family())) {
                 return binding.role() == X509AlgorithmBinding.Role.SUBJECT_PUBLIC_KEY && binding.oid().equals(oid)
                         && binding.origin() == X509AlgorithmBinding.Origin.ZEROECHO_PRIVATE
                         && binding.publicKeyEncoding() == X509AlgorithmBinding.PublicKeyEncoding.NESTED_SPKI_DER;
@@ -166,10 +171,10 @@ final class GeneratedCsrOptions {
 
     private static boolean hasSignatureBinding(ApplicantKeyGeneration.SignatureOption signature,
             CertificateProfileDefinition definition, X509AlgorithmBindingRegistry registry) {
-        var explicit = definition.algorithmBindingPolicy().csrSignature();
+        Optional<X509AlgorithmBindingPolicy.BindingReference> explicit = definition.algorithmBindingPolicy().csrSignature();
         if (explicit.isPresent()) {
-            var reference = explicit.orElseThrow();
-            var binding = registry.require(reference.bindingId(), reference.semanticCommitment());
+            X509AlgorithmBindingPolicy.BindingReference reference = explicit.orElseThrow();
+            X509AlgorithmBinding binding = registry.require(reference.bindingId(), reference.semanticCommitment());
             return matchesSignature(binding, signature);
         }
         return registry.bindings().stream().filter(binding -> binding.origin() == X509AlgorithmBinding.Origin.STANDARD)
@@ -211,7 +216,7 @@ final class GeneratedCsrOptions {
     private static PkiOperationValue.ObjectValue parameter(ApplicantKeyGeneration.Parameter parameter) {
         Map<String, PkiOperationValue> fields = new java.util.LinkedHashMap<>();
         fields.put("name", text(parameter.name()));
-        fields.put("type", text(parameter.kind().equals("choice") ? "select" : parameter.kind()));
+        fields.put("type", text("choice".equals(parameter.kind()) ? "select" : parameter.kind()));
         fields.put("required", new PkiOperationValue.BooleanValue(true));
         if (!parameter.choices().isEmpty()) {
             fields.put("choices", list(parameter.choices().stream().map(GeneratedCsrOptions::text).toList()));
@@ -222,12 +227,12 @@ final class GeneratedCsrOptions {
         return object(fields);
     }
 
-    static PkiOperationValue.Text text(String value) { return new PkiOperationValue.Text(value); }
-    static PkiOperationValue.IntegerValue integer(long value) { return new PkiOperationValue.IntegerValue(value); }
-    static PkiOperationValue.ObjectValue object(Map<String, PkiOperationValue> value) {
+    /* default */ static PkiOperationValue.Text text(String value) { return new PkiOperationValue.Text(value); }
+    /* default */ static PkiOperationValue.IntegerValue integer(long value) { return new PkiOperationValue.IntegerValue(value); }
+    /* default */ static PkiOperationValue.ObjectValue object(Map<String, PkiOperationValue> value) {
         return new PkiOperationValue.ObjectValue(value);
     }
-    static PkiOperationValue.ListValue list(List<? extends PkiOperationValue> value) {
+    /* default */ static PkiOperationValue.ListValue list(List<? extends PkiOperationValue> value) {
         return new PkiOperationValue.ListValue(new ArrayList<>(Objects.requireNonNull(value, "value")));
     }
 }

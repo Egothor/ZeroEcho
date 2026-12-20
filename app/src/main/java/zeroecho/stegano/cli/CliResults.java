@@ -43,9 +43,11 @@ import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.Structure;
 
 /** Maps typed analytical results to stable command fields and renders them. */
 final class CliResults {
+    private static final char FIRST_PRINTABLE = ' ';
+
     private CliResults() {}
 
-    static Map<String, Object> object(Object... fields) {
+    /* default */ static Map<String, Object> object(Object... fields) {
         Map<String, Object> values = new LinkedHashMap<>();
         for (int i = 0; i < fields.length; i += 2) {
             values.put((String) fields[i], fields[i + 1]);
@@ -53,7 +55,7 @@ final class CliResults {
         return values;
     }
 
-    static Map<String, Object> structure(Structure result) {
+    /* default */ static Map<String, Object> structure(Structure result) {
         return object("format", result.format(), "width", result.width(), "height", result.height(),
                 "sampleBits", result.sampleBits(), "components", result.components(),
                 "sampleAnalysisSupported", result.sampleAnalysisSupported(), "structurallyValid", result.structurallyValid(),
@@ -63,7 +65,7 @@ final class CliResults {
                         object("code", item.code(), "offset", item.offset())).toList());
     }
 
-    static Map<String, Object> statistics(List<ChannelStatistics> channels) {
+    /* default */ static Map<String, Object> statistics(List<ChannelStatistics> channels) {
         return object("channels", channels.stream().map(result -> object(
                 "channel", result.channel(), "sampleCount", result.sampleCount(),
                 "histogram", result.histogram().isEmpty() ? null : result.histogram(),
@@ -77,7 +79,7 @@ final class CliResults {
                         value.pairsWithExpectedAtLeastFive())).orElse(null))).toList());
     }
 
-    static Map<String, Object> comparison(Comparison result) {
+    /* default */ static Map<String, Object> comparison(Comparison result) {
         return object("width", result.width(), "height", result.height(), "aggregate", distortion(result.aggregate()),
                 "channels", result.channels().stream().map(channel ->
                         object("channel", channel.channel(), "distortion", distortion(channel.distortion()))).toList());
@@ -90,7 +92,7 @@ final class CliResults {
                 "changedSampleProportion", result.changedSampleProportion());
     }
 
-    static String render(Map<String, Object> fields, boolean json) {
+    /* default */ static String render(Map<String, Object> fields, boolean json) {
         StringBuilder text = new StringBuilder();
         if (json) {
             writeJson(text, fields);
@@ -141,7 +143,7 @@ final class CliResults {
             char position = value.charAt(i);
             if (position == '"' || position == '\\') {
                 text.append('\\').append(position);
-            } else if (position < ' ') {
+            } else if (position < FIRST_PRINTABLE) {
                 text.append("\\u00").append(Character.forDigit(position >>> 4, 16))
                         .append(Character.forDigit(position & 15, 16));
             } else {

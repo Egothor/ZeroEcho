@@ -10,9 +10,12 @@ SPA, and a command-line client for local and remote operations.
 | --- | --- |
 | [zeroecho-pki-server](https://github.com/Egothor/ZeroEcho/pkgs/container/zeroecho-pki-server) | [Server image reference](documentation/deployment/image-pki-server.md) |
 | [zeroecho-pki-nginx](https://github.com/Egothor/ZeroEcho/pkgs/container/zeroecho-pki-nginx) | [Web console and mTLS proxy image reference](documentation/deployment/image-nginx.md) |
+| [zeroecho-pki-cli](https://github.com/Egothor/ZeroEcho/pkgs/container/zeroecho-pki-cli) | [One-shot PKI CLI and CI automation](documentation/deployment/image-pki-cli.md) |
 
-Use a matching version or digest pair and follow the
-[installation procedure for your container engine](documentation/deployment/containers.md).
+Deploy the matching server and console image pair using Docker, Podman, Docker Compose or
+Podman Compose. Follow the [complete installation procedure](documentation/deployment/containers.md)
+for your selected engine.
+The [PKI CLI image](documentation/deployment/image-pki-cli.md) runs independently for automation.
 
 ## Modules
 
@@ -30,7 +33,7 @@ Use a matching version or digest pair and follow the
 
 ## Run and administer
 
-The container distribution consists of the PKI server and nginx web console.
+The container distribution includes the PKI server, nginx web console and standalone PKI CLI.
 See the [container installation guide](documentation/deployment/containers.md) for
 published GHCR images, Podman/Docker and Compose installation, storage configuration,
 TLS and initial administration.

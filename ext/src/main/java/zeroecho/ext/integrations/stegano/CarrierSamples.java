@@ -61,12 +61,13 @@ import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.Statistic;
 
 /** Computes descriptive and comparative statistics on bounded decoded scanlines. */
 final class CarrierSamples {
+    private static final int MIN_PAIR_COUNT = 10;
     private static final Channel[] RGB = {Channel.RED, Channel.GREEN, Channel.BLUE};
     private static final double LOG_2 = StrictMath.log(2.0);
 
     private CarrierSamples() {}
 
-    static List<ChannelStatistics> statistics(CarrierStructure carrier, Set<Statistic> selection) throws IOException {
+    /* package */ static List<ChannelStatistics> statistics(CarrierStructure carrier, Set<Statistic> selection) throws IOException { // NOPMD - Independent optional statistics share one bounded raster traversal.
         Raster image = decode(carrier);
         int width = image.getWidth();
         int height = image.getHeight();
@@ -103,7 +104,7 @@ final class CarrierSamples {
         return List.copyOf(output);
     }
 
-    private static void countLevels(int[] row, int band, int stride, long[] histogram) {
+    private static void countLevels(int[] row, int band, int stride, long... histogram) {
         for (int index = band; index < row.length; index += stride) {
             histogram[row[index]]++;
         }
@@ -131,7 +132,7 @@ final class CarrierSamples {
         return entropy;
     }
 
-    private static LsbPairs lsbPairs(long[] histogram) {
+    private static LsbPairs lsbPairs(long... histogram) {
         int occupied = 0;
         int expectedAtLeastFive = 0;
         double score = 0;
@@ -143,7 +144,7 @@ final class CarrierSamples {
                 long difference = even - odd;
                 score += (double) (difference * difference) / count;
                 occupied++;
-                if (count >= 10) {
+                if (count >= MIN_PAIR_COUNT) {
                     expectedAtLeastFive++;
                 }
             }
@@ -151,7 +152,7 @@ final class CarrierSamples {
         return new LsbPairs(score, occupied, expectedAtLeastFive);
     }
 
-    static Comparison compare(CarrierStructure first, InputStream secondStream) throws IOException {
+    /* package */ static Comparison compare(CarrierStructure first, InputStream secondStream) throws IOException {
         Raster reference = decode(first);
         Raster modified = decode(CarrierStructure.read(secondStream));
         int width = reference.getWidth();
@@ -185,7 +186,7 @@ final class CarrierSamples {
         return channels == 1 ? Channel.GRAY : RGB[band];
     }
 
-    static Raster decode(CarrierStructure carrier) throws IOException {
+    /* package */ static Raster decode(CarrierStructure carrier) throws IOException {
         if (!carrier.canDecode()) {
             if (!carrier.structure().structurallyValid() || carrier.end != carrier.bytes.length) {
                 throw new IOException("Malformed image carrier");
@@ -220,7 +221,7 @@ final class CarrierSamples {
                 .getServiceProviders(ImageReaderSpi.class, true);
         while (providers.hasNext()) {
             ImageReaderSpi provider = providers.next();
-            if (provider.getClass().getModule() == ImageReader.class.getModule()
+            if (provider.getClass().getModule().equals(ImageReader.class.getModule())
                     && Arrays.asList(provider.getFormatNames()).contains(format)) {
                 return provider.createReaderInstance();
             }
@@ -259,7 +260,8 @@ final class CarrierSamples {
     private static final class EncodedInput extends ImageInputStreamImpl {
         private byte[] bytes;
 
-        EncodedInput(byte[] bytes) {
+        /* package */ EncodedInput(byte[] bytes) {
+            super();
             this.bytes = bytes;
         }
 
@@ -299,6 +301,7 @@ final class CarrierSamples {
         }
     }
 
+    /** Accumulates adjacent sample pairs for horizontal correlation. */
     private static final class Pairs {
         private long count;
         private long left;
@@ -307,7 +310,7 @@ final class CarrierSamples {
         private long rightSquare;
         private long product;
 
-        void accept(int[] row, int band, int stride) {
+        /* package */ void accept(int[] row, int band, int stride) {
             for (int index = band + stride; index < row.length; index += stride) {
                 int x = row[index - stride];
                 int y = row[index];
@@ -320,7 +323,7 @@ final class CarrierSamples {
             }
         }
 
-        OptionalDouble correlation() {
+        /* package */ OptionalDouble correlation() {
             long leftVariance = count * leftSquare - left * left;
             long rightVariance = count * rightSquare - right * right;
             if (leftVariance == 0 || rightVariance == 0) {
@@ -332,13 +335,14 @@ final class CarrierSamples {
         }
     }
 
+    /** Accumulates channel distortion without storing individual sample differences. */
     private static final class Errors {
         private long absolute;
         private long squared;
         private long changed;
         private int max;
 
-        void accept(int[] left, int[] right, int band, int stride) {
+        /* package */ void accept(int[] left, int[] right, int band, int stride) {
             for (int index = band; index < left.length; index += stride) {
                 int difference = Math.abs(left[index] - right[index]);
                 absolute += difference;
@@ -350,16 +354,16 @@ final class CarrierSamples {
             }
         }
 
-        void merge(Errors other) {
+        /* package */ void merge(Errors other) {
             absolute += other.absolute;
             squared += other.squared;
             changed += other.changed;
             max = Math.max(max, other.max);
         }
 
-        Distortion summarize(long count) {
+        /* package */ Distortion summarize(long count) {
             double mse = (double) squared / count;
-            double psnr = squared == 0 ? Double.POSITIVE_INFINITY : 10 * StrictMath.log10(65025.0 / mse);
+            double psnr = squared == 0 ? Double.POSITIVE_INFINITY : 10 * StrictMath.log10(65_025.0 / mse);
             return new Distortion(count, mse, (double) absolute / count, psnr, max, (double) changed / count);
         }
     }

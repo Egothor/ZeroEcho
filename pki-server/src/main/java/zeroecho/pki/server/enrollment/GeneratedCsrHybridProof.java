@@ -33,6 +33,11 @@
  ******************************************************************************/
 package zeroecho.pki.server.enrollment;
 
+import java.io.OutputStream;
+import zeroecho.pki.api.audit.AccessContext;
+import zeroecho.pki.api.audit.Principal;
+import zeroecho.pki.api.audit.Purpose;
+import zeroecho.pki.server.CertificateIdentityEvidence;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -119,12 +124,12 @@ public final class GeneratedCsrHybridProof {
          * @param parsed verified original dual-subject CSR
          * @return public proof and fresh authoritative preview at the frozen validity
          */
-        public SdkIssuanceApproval approval(PkiSession session, zeroecho.pki.api.audit.AccessContext access,
+        public SdkIssuanceApproval approval(PkiSession session, AccessContext access,
                 EndEntityIssuanceRequest request, ParsedHybridSdkRequest parsed) {
-            var subject = HybridSdkValue.decode(target.field(15)).objectFields();
+            Map<String, HybridSdkValue> subject = HybridSdkValue.decode(target.field(15)).objectFields();
             Validity validity = new Validity(Instant.parse(subject.get("notBefore").textValue()),
                     Instant.parse(subject.get("notAfter").textValue()));
-            var preview = session.semanticSigning().orElseThrow().previewSdk(access, request, parsed,
+            SdkIssuancePreview preview = session.semanticSigning().orElseThrow().previewSdk(access, request, parsed,
                     Optional.of(validity), CancellationSignal.NONE);
             String applicant = new String(target.field(3), StandardCharsets.UTF_8);
             String verified = HybridSdkProofs.verify(parsed, primary, primaryProof, alternativeProof, acceptedAt);
@@ -152,16 +157,18 @@ public final class GeneratedCsrHybridProof {
      * @throws IOException if a proof signer cannot accept the message
      * @throws GeneralSecurityException if the proof signer cannot be initialized
      */
+    // The creation boundary receives exact policy, identity, transient key handles and authoritative time explicitly.
+    @SuppressWarnings("PMD.ExcessiveParameterList")
     public static Evidence create(PkiSession session, GeneratedCsrPolicy.Binding binding, RealmId realm,
             String origin, PkiServerAuthenticationResult.Authenticated actor, byte[] csr,
             ApplicantKeyGeneration.KeyHandle primary, ApplicantKeyGeneration.KeyHandle alternative,
             Instant now, SecureRandom random) throws IOException, GeneralSecurityException {
         ParsedHybridSdkRequest parsed = HybridSdkProofs.parse(csr);
-        var request = new EndEntityIssuanceRequest(binding.target().authorityId(),
+        EndEntityIssuanceRequest request = new EndEntityIssuanceRequest(binding.target().authorityId(),
                 new X509EnrollmentPayload(X509EnrollmentPayload.Kind.PKCS10, csr), binding.profile().profileId(), Optional.empty());
-        var access = new zeroecho.pki.api.audit.AccessContext(new zeroecho.pki.api.audit.Principal("ADMIN_PRINCIPAL",
-                actor.endClientPrincipalId()), new zeroecho.pki.api.audit.Purpose("request.generate"), Optional.empty(), Optional.empty());
-        var preview = session.semanticSigning().orElseThrow().previewSdk(access, request, parsed,
+        AccessContext access = new AccessContext(new Principal("ADMIN_PRINCIPAL",
+                actor.endClientPrincipalId()), new Purpose("request.generate"), Optional.empty(), Optional.empty());
+        SdkIssuancePreview preview = session.semanticSigning().orElseThrow().previewSdk(access, request, parsed,
                 Optional.empty(), CancellationSignal.NONE);
         if (!binding.profile().equals(preview.profile()) || !binding.issuerId().equals(preview.issuerId())
                 || !binding.pathId().equals(preview.chainPathId()) || !binding.pathCommitment().equals(preview.chainPathCommitment())) {
@@ -177,7 +184,7 @@ public final class GeneratedCsrHybridProof {
     }
 
     private static HybridSdkFrame target(String actor, ParsedHybridSdkRequest parsed, SdkIssuancePreview preview) {
-        var arguments = HybridSdkValue.object(Map.of(
+        HybridSdkValue arguments = HybridSdkValue.object(Map.of(
                 "requestId", HybridSdkValue.text(parsed.primary().requestId().value()),
                 "profileId", HybridSdkValue.text(preview.profile().profileId()),
                 "issuerCaId", HybridSdkValue.text(preview.issuerCaId().value())));
@@ -204,8 +211,8 @@ public final class GeneratedCsrHybridProof {
     }
 
     private static HybridSdkFrame authentication(RealmId realm, PkiServerAuthenticationResult.Authenticated actor) {
-        var evidence = actor.credentialEvidence().filter(value -> value.realmId().equals(realm)).orElseThrow(SecurityException::new);
-        var values = HybridSdkValue.object(Map.of(
+        CertificateIdentityEvidence evidence = actor.credentialEvidence().filter(value -> value.realmId().equals(realm)).orElseThrow(SecurityException::new);
+        HybridSdkValue values = HybridSdkValue.object(Map.of(
                 "canonicalKeySha256", HybridSdkValue.text(evidence.canonicalKeySha256()),
                 "issuerSerialSha256", HybridSdkValue.text(evidence.issuerSerialSha256()),
                 "transportPrincipalId", HybridSdkValue.text(actor.transportPrincipalId().orElse(""))));
@@ -220,7 +227,7 @@ public final class GeneratedCsrHybridProof {
         fields.put(1, bytes("zeroecho-hybrid-sdk-v1"));
         fields.put(2, bytes(realm.value()));
         for (int tag = 3; tag <= 6; tag++) {
-            byte[] nonce = new byte[32];
+            byte[] nonce = new byte[32]; // NOPMD AvoidInstantiatingObjectsInLoops - Independently owned, random nonce bytes for each challenge field.
             random.nextBytes(nonce);
             fields.put(tag, nonce);
         }
@@ -239,7 +246,7 @@ public final class GeneratedCsrHybridProof {
     }
 
     private static byte[] sign(ContentSigner signer, HybridSdkFrame frame) throws IOException {
-        try (var stream = signer.contentStream()) { stream.write(frame.encode()); }
+        try (OutputStream stream = signer.contentStream()) { stream.write(frame.encode()); }
         return signer.signature();
     }
 

@@ -57,7 +57,7 @@ final class DwtDctSvdFrame {
      * @return complete frame as bits in most-significant-bit-first order within each byte
      * @throws IOException if the payload length is outside the two W3 tiers
      */
-    static boolean[] encode(byte[] payload) throws IOException {
+    /* package */ static boolean[] encode(byte[] payload) throws IOException {
         if (payload.length != TIERS[0] && payload.length != TIERS[1]) {
             throw new IOException("W3 payload must contain 16 or 32 bytes");
         }
@@ -79,7 +79,7 @@ final class DwtDctSvdFrame {
      * @throws IOException if no frame passes validation or both frame lengths yield valid candidates
      * @throws IllegalArgumentException if the observations cannot cover both frame lengths
      */
-    static byte[] extract(boolean[] decisions) throws IOException {
+    /* package */ static byte[] extract(boolean... decisions) throws IOException {
         byte[] verified = null;
         for (int tier : TIERS) {
             byte[] candidate = checked(W3Luminance.pool(decisions, bitCount(tier)), tier);
@@ -103,7 +103,7 @@ final class DwtDctSvdFrame {
      * @param payloadBytes 16 or 32 bytes, excluding CRC and parity
      * @return number of transmitted bits before repetition
      */
-    static int bitCount(int payloadBytes) {
+    /* package */ static int bitCount(int payloadBytes) {
         return (payloadBytes + CHECK_BYTES + W3Parity.TRAILER_BYTES) * Byte.SIZE;
     }
 
@@ -115,7 +115,7 @@ final class DwtDctSvdFrame {
             }
         }
         if (!W3Parity.repair(symbols)) {
-            return null;
+            return null; // NOPMD - A null candidate represents failed parity validation, not an empty payload.
         }
         byte[] payload = Arrays.copyOf(symbols, payloadBytes);
         return ByteBuffer.wrap(symbols).getInt(payloadBytes) == check(payload) ? payload : null;

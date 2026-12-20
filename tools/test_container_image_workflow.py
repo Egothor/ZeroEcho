@@ -45,6 +45,8 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = "ghcr.io/egothor/zeroecho-pki-server:1.2.3"
 EDGE = "ghcr.io/egothor/zeroecho-pki-nginx:1.2.3"
+CLI = "ghcr.io/egothor/zeroecho-pki-cli:1.2.3"
+IMAGES = (SERVER, EDGE, CLI)
 SHA = "a" * 40
 
 # A command-level test double for the Docker CLI. No registry is contacted.
@@ -55,8 +57,17 @@ from pathlib import Path
 args = sys.argv[1:]
 with Path(os.environ['COMMAND_LOG']).open('a') as log:
     log.write(' '.join(args) + '\n')
+
+def image_mode(reference):
+    for suffix, variable in (('-pki-server:', 'SERVER_MODE'),
+                             ('-pki-nginx:', 'EDGE_MODE'),
+                             ('-pki-cli:', 'CLI_MODE')):
+        if suffix in reference:
+            return os.environ[variable]
+    raise ValueError(f'Unexpected image reference: {reference}')
+
 if args[0] == 'pull':
-    mode = os.environ['SERVER_MODE'] if '-pki-server:' in args[-1] else os.environ['EDGE_MODE']
+    mode = image_mode(args[-1])
     if mode == 'absent':
         print('manifest unknown', file=sys.stderr)
         sys.exit(1)
@@ -71,15 +82,16 @@ if args[0] == 'pull':
         print(f'failed to resolve reference "{ref}": {ref}: not found', file=sys.stderr)
         sys.exit(1)
 elif args[:2] == ['image', 'inspect']:
-    mode = os.environ['SERVER_MODE'] if '-pki-server:' in args[-1] else os.environ['EDGE_MODE']
+    mode = image_mode(args[-1])
     if 'revision' in args[3]:
         print('wrong' if mode == 'conflict' else os.environ['GITHUB_SHA'])
     elif 'version' in args[3]:
-        print(os.environ['VERSION'])
+        print('0.0.0' if mode == 'version-conflict' else os.environ['VERSION'])
     else:
         print(args[-1].rsplit(':', 1)[0] + '@sha256:' + 'b' * 64)
 elif args[:3] == ['buildx', 'imagetools', 'inspect']:
-    print('Digest: sha256:' + ('c' if os.environ.get('WRONG_DIGEST') else 'b') * 64)
+    wrong = os.environ.get('WRONG_DIGEST_IMAGE') == args[-1]
+    print('Digest: sha256:' + ('c' if wrong else 'b') * 64)
 """
 
 
@@ -87,7 +99,8 @@ elif args[:3] == ['buildx', 'imagetools', 'inspect']:
 class ContainerImageWorkflowTest(unittest.TestCase):
     def setUp(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/container-images.yml").read_text())
-        self.scripts = {step["name"]: step["run"] for step in workflow["jobs"]["publish"]["steps"] if "run" in step}
+        self.steps = workflow["jobs"]["publish"]["steps"]
+        self.scripts = {step["name"]: step["run"] for step in self.steps if "run" in step}
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         working = Path(self.directory.name)
@@ -104,9 +117,10 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                                 GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="Egothor/ZeroEcho",
                                 GITHUB_RUN_ID="44", GITHUB_RUN_ATTEMPT="2", REPOSITORY="Egothor/ZeroEcho",
                                 REF_NAME="release@1.2.3", REF_TYPE="tag", EVENT_NAME="push",
-                                SERVER_IMAGE=SERVER, NGINX_IMAGE=EDGE, VERSION="1.2.3",
+                                SERVER_IMAGE=SERVER, NGINX_IMAGE=EDGE, CLI_IMAGE=CLI, VERSION="1.2.3",
                                 REQUESTED_VERSION="", VERSIONED="true",
-                                SERVER_MODE="absent", EDGE_MODE="absent")
+                                SERVER_MODE="absent", EDGE_MODE="absent", CLI_MODE="absent",
+                                WRONG_DIGEST_IMAGE="")
 
     def run_step(self, name, **overrides):
         """Execute an exact workflow step with a synthetic environment."""
@@ -114,11 +128,11 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                               env=dict(self.environment, **overrides), capture_output=True, text=True)
 
     def test_each_image_has_revision_specific_usage_metadata(self):
-        result = self.run_step("Build server and web images")
+        result = self.run_step("Build container images")
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.log.read_text().splitlines()
-        self.assertEqual(2, len(commands))
-        for command, name, reference in zip(commands, ("pki-server", "nginx"), (SERVER, EDGE)):
+        self.assertEqual(3, len(commands))
+        for command, name, reference in zip(commands, ("pki-server", "nginx", "pki-cli"), IMAGES):
             with self.subTest(image=name):
                 guide = f"documentation/deployment/image-{name}.md"
                 self.assertIn(f"org.opencontainers.image.documentation=https://github.com/Egothor/ZeroEcho/blob/{SHA}/{guide}", command)
@@ -126,6 +140,8 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                 self.assertIn("org.opencontainers.image.version=1.2.3", command)
                 self.assertIn("org.opencontainers.image.licenses=BSD-3-Clause", command)
                 self.assertIn("org.opencontainers.image.created=", command)
+                self.assertIn("--target runtime", command)
+                self.assertIn(f"-f deploy/{name}/Dockerfile", command)
                 self.assertIn(f"-t {reference}", command)
                 dockerfile = (ROOT / f"deploy/{name}/Dockerfile").read_text()
                 self.assertIn(f"COPY {guide} /usr/share/doc/zeroecho/README.md", dockerfile)
@@ -135,15 +151,38 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                 self.assertIn(f"org.opencontainers.image.description={description}", command)
                 self.assertIn("This product includes software developed by the Egothor project.", description)
 
+    def test_cli_image_lifecycle_must_pass_before_publishing(self):
+        names = [step.get("name") for step in self.steps]
+        build = names.index("Build container images")
+        smoke = names.index("Verify PKI CLI image lifecycle")
+        publish = names.index("Publish built images")
+        self.assertLess(build, smoke)
+        self.assertLess(smoke, publish)
+        self.assertEqual(self.steps[smoke]["env"]["CLI_IMAGE"], "${{ steps.images.outputs.cli }}")
+        self.assertEqual(self.steps[smoke]["run"],
+                         'python3 deploy/test_pki_cli_image.py --engine docker --image "$CLI_IMAGE"')
+        self.assertFalse(self.steps[smoke].get("continue-on-error", False))
+        self.assertNotIn("if", self.steps[publish])
+
+    def test_release_invokes_the_same_container_publication_workflow(self):
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        job = release["jobs"]["container-images"]
+        self.assertEqual("release", job["needs"])
+        self.assertEqual("./.github/workflows/container-images.yml", job["uses"])
+        self.assertEqual("write", job["permissions"]["packages"])
+
     def test_release_and_manual_tags_are_distinct(self):
         result = self.run_step("Select image names and version")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn(f"server={SERVER}", self.output.read_text())
+        self.assertIn(f"nginx={EDGE}", self.output.read_text())
+        self.assertIn(f"cli={CLI}", self.output.read_text())
         self.assertIn("versioned=true", self.output.read_text())
         self.output.unlink()
         result = self.run_step("Select image names and version", EVENT_NAME="workflow_dispatch")
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("zeroecho-pki-server:manual-aaaaaaaaaaaa-44-2", self.output.read_text())
+        for name in ("pki-server", "pki-nginx", "pki-cli"):
+            self.assertIn(f"zeroecho-{name}:manual-aaaaaaaaaaaa-44-2", self.output.read_text())
         self.assertIn("version=0.0.0-manual-aaaaaaaaaaaa-44-2", self.output.read_text())
         self.assertIn("versioned=false", self.output.read_text())
 
@@ -152,17 +191,20 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                                REF_NAME="main", REF_TYPE="branch", REQUESTED_VERSION="1.2.3")
         self.assertEqual(0, result.returncode, result.stderr)
         outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
-        self.assertEqual({"server": SERVER, "nginx": EDGE, "version": "1.2.3", "versioned": "true"}, outputs)
-        result = self.run_step("Publish both built images", EVENT_NAME="workflow_dispatch",
+        self.assertEqual({"server": SERVER, "nginx": EDGE, "cli": CLI, "version": "1.2.3", "versioned": "true"}, outputs)
+        result = self.run_step("Publish built images", EVENT_NAME="workflow_dispatch",
                                VERSIONED=outputs["versioned"], SERVER_MODE="existing")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertNotIn(f"push {SERVER}", self.log.read_text())
         self.assertIn(f"push {EDGE}", self.log.read_text())
+        self.assertIn(f"push {CLI}", self.log.read_text())
 
     def test_requested_version_does_not_override_automatic_release_tag(self):
         result = self.run_step("Select image names and version", REQUESTED_VERSION="2.0.0")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn(f"server={SERVER}", self.output.read_text())
+        self.assertIn(f"nginx={EDGE}", self.output.read_text())
+        self.assertIn(f"cli={CLI}", self.output.read_text())
 
     def test_invalid_manual_version_is_rejected(self):
         for version in ("1.2", "01.2.3", "release@1.2.3", "latest", "1.2.3-rc1", "1.2.3\nversioned=false"):
@@ -177,40 +219,63 @@ class ContainerImageWorkflowTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(self.output.exists())
 
-    def test_manual_publication_pushes_both_and_records_digests(self):
-        result = self.run_step("Publish both built images", EVENT_NAME="workflow_dispatch", VERSIONED="false")
+    def test_manual_publication_pushes_all_images_and_records_digests(self):
+        result = self.run_step("Publish built images", EVENT_NAME="workflow_dispatch", VERSIONED="false")
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.log.read_text()
-        self.assertIn(f"push {SERVER}", commands)
-        self.assertIn(f"push {EDGE}", commands)
+        for image in IMAGES:
+            self.assertIn(f"push {image}", commands)
+            self.assertIn(f"{image.rsplit(':', 1)[0]}@sha256:" + "b" * 64, self.summary.read_text())
         self.assertNotIn("pull ", commands)
-        self.assertIn("@sha256:" + "b" * 64, self.summary.read_text())
-        self.assertEqual(2, commands.count("buildx imagetools inspect"))
+        self.assertEqual(3, commands.count("buildx imagetools inspect"))
+        self.assertIn(f"https://github.com/Egothor/ZeroEcho/blob/{SHA}/documentation/deployment/image-pki-cli.md", self.summary.read_text())
 
     def test_release_retry_preserves_existing_matching_image(self):
-        result = self.run_step("Publish both built images", SERVER_MODE="existing")
+        result = self.run_step("Publish built images", SERVER_MODE="existing", CLI_MODE="existing")
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.log.read_text()
         self.assertNotIn(f"push {SERVER}", commands)
         self.assertIn(f"push {EDGE}", commands)
+        self.assertNotIn(f"push {CLI}", commands)
+        self.assertEqual(3, commands.count("buildx imagetools inspect"))
+
+    def test_release_retry_publishes_only_missing_cli(self):
+        result = self.run_step("Publish built images", SERVER_MODE="existing", EDGE_MODE="existing")
+        self.assertEqual(0, result.returncode, result.stderr)
+        commands = self.log.read_text().splitlines()
+        self.assertEqual([f"push {CLI}"], [command for command in commands if command.startswith("push ")])
+        self.assertEqual([f"pull {image}" for image in IMAGES],
+                         [command for command in commands[:commands.index(f"push {CLI}")] if command.startswith("pull ")])
+        self.assertIn(f"buildx imagetools inspect {CLI}", commands)
+
+    def test_release_retry_verifies_all_existing_images_without_pushing(self):
+        result = self.run_step("Publish built images", SERVER_MODE="existing", EDGE_MODE="existing", CLI_MODE="existing")
+        self.assertEqual(0, result.returncode, result.stderr)
+        commands = self.log.read_text().splitlines()
+        self.assertFalse(any(command.startswith("push ") for command in commands))
+        self.assertEqual([f"buildx imagetools inspect {image}" for image in IMAGES],
+                         [command for command in commands if command.startswith("buildx imagetools inspect ")])
 
     def test_confirmed_absence_allows_release_publication(self):
-        result = self.run_step("Publish both built images", EDGE_MODE="resolved-absent")
+        result = self.run_step("Publish built images", CLI_MODE="resolved-absent")
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn(f"push {EDGE}", self.log.read_text())
+        self.assertIn(f"push {CLI}", self.log.read_text())
 
     def test_mismatched_remote_tag_fails_verification(self):
-        result = self.run_step("Publish both built images", WRONG_DIGEST="1")
-        self.assertNotEqual(0, result.returncode)
-        self.assertFalse(self.summary.exists())
-
-    def test_conflict_or_registry_error_refuses_both_pushes(self):
-        for mode in ("conflict", "denied", "unrelated-not-found"):
-            with self.subTest(mode=mode):
-                self.log.write_text("")
-                result = self.run_step("Publish both built images", EDGE_MODE=mode)
+        for image in IMAGES:
+            with self.subTest(image=image):
+                result = self.run_step("Publish built images", WRONG_DIGEST_IMAGE=image)
                 self.assertNotEqual(0, result.returncode)
-                self.assertNotIn("push ", self.log.read_text())
+                self.assertFalse(self.summary.exists())
+
+    def test_conflict_or_registry_error_refuses_all_pushes(self):
+        for image_mode in ("SERVER_MODE", "EDGE_MODE", "CLI_MODE"):
+            for mode in ("conflict", "version-conflict", "denied", "unrelated-not-found"):
+                with self.subTest(image_mode=image_mode, mode=mode):
+                    self.log.write_text("")
+                    result = self.run_step("Publish built images", **{image_mode: mode})
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertNotIn("push ", self.log.read_text())
 
 
 if __name__ == "__main__":

@@ -66,11 +66,11 @@ final class PkiSchemaValidator {
     private static final AtomicReference<Map<String, List<RequiredField>>> SCHEMA =
             new AtomicReference<>();
 
-    record RequiredField(String name, boolean required) {}
+    /* default */ record RequiredField(String name, boolean required) {}
 
     private PkiSchemaValidator() {}
 
-    static Map<String, List<RequiredField>> operationFields() {
+    /* default */ static Map<String, List<RequiredField>> operationFields() {
         return loadSchema();
     }
 

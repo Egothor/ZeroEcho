@@ -139,7 +139,7 @@ public final class Pkcs8Export {
                 throw new GeneralSecurityException("The private key is not canonical PKCS#8 DER");
             }
         } catch (IOException | IllegalArgumentException failure) {
-            throw new GeneralSecurityException("The private key is not valid PKCS#8 DER");
+            throw new GeneralSecurityException("The private key is not valid PKCS#8 DER"); // NOPMD PreserveStackTrace - Provider parsing errors can contain private key data.
         } finally {
             if (canonical != null) {
                 Arrays.fill(canonical, (byte) 0);

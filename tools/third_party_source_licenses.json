@@ -16,5 +16,10 @@
     "origin": "iframe-worker 1.0.4 official standalone shim, MIT; adjacent LICENSE and README.md retain notice/provenance",
     "header_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "source_sha256": "e8e412dbcfea9b7e31b5ffa288d7b6035915e714c542f4176a0cdbe262fc9609"
+  },
+  "lib/src/test/resources/zeroecho/core/alg/xwing/draft-vector.properties": {
+    "origin": "Public X-Wing draft test vector, upstream source revision and provenance retained in fixture comment",
+    "header_sha256": "2c88f8a83537ac6bab7e0c12795f2a9e576eabe34912ccbd1bf8868793b9ad75",
+    "source_sha256": "a660f3c1eb8c0a0d99b11c53f96e315049ee9ef68c1d792b8c088cf10bc343d1"
   }
 }

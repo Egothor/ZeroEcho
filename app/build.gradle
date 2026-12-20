@@ -104,6 +104,13 @@ def publisherSecretsScripts = tasks.register('publisherSecretsScripts', CreateSt
     outputDir = layout.buildDirectory.dir('publisher-secrets-scripts').get().asFile
     classpath = tasks.named('startScripts').get().classpath
 }
+// Applicant-owned key and CSR generation for scripting and container workflows.
+def applicantCsrScripts = tasks.register('applicantCsrScripts', CreateStartScripts) {
+    applicationName = 'zeroecho-pki-csr'
+    mainClass = 'zeroecho.pki.cli.ApplicantCsrCli'
+    outputDir = layout.buildDirectory.dir('applicant-csr-scripts').get().asFile
+    classpath = tasks.named('startScripts').get().classpath
+}
 distributions {
     main {
         contents {
@@ -116,6 +123,10 @@ distributions {
                 filePermissions { unix('rwxr-xr-x') }
             }
             from(publisherSecretsScripts) {
+                into 'bin'
+                filePermissions { unix('rwxr-xr-x') }
+            }
+            from(applicantCsrScripts) {
                 into 'bin'
                 filePermissions { unix('rwxr-xr-x') }
             }

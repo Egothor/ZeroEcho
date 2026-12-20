@@ -499,8 +499,6 @@ public final class PkiCli {
         return exitCode;
     }
 
-    // Keeping the complete stable command synopsis together prevents drift between fragmented help sections.
-    @SuppressWarnings("PMD.NcssCount")
     private static void renderHelp(OutputStream output) {
         java.io.PrintWriter writer = new java.io.PrintWriter(output, false, java.nio.charset.StandardCharsets.UTF_8);
         writer.println("Usage (local, in-process):");
@@ -572,6 +570,18 @@ public final class PkiCli {
             return false;
         }
         java.io.PrintWriter writer = new java.io.PrintWriter(output, false, java.nio.charset.StandardCharsets.UTF_8);
+        renderOperationUsage(operation, plan, local, remote, writer);
+        renderOperationArguments(operation, remote, schema, writer);
+        if (remote && !PkiLocalCommand.INSPECT.equals(operation)) {
+            writer.println("Use --arg, --arg-int, --arg-bool or --arg-json for typed remote fields.");
+        }
+        writer.println("See zeroecho pki --help for connection and execution options.");
+        writer.flush();
+        return true;
+    }
+
+    private static void renderOperationUsage(String operation, boolean plan, boolean local, boolean remote,
+            java.io.PrintWriter writer) {
         if (local) {
             writer.println("Usage: zeroecho pki " + operation + (plan ? " <plan-file>" : "")
                     + " --config <file> [--output human|json]" + (plan ? "" : " [arguments]"));
@@ -581,6 +591,10 @@ public final class PkiCli {
                     + " --url <https-base-url> (--client-keystore <p12> | --client-cert <pem> --client-key <pem>)"
                     + " [--output human|json] [arguments]");
         }
+    }
+
+    private static void renderOperationArguments(String operation, boolean remote,
+            Map<String, List<PkiSchemaValidator.RequiredField>> schema, java.io.PrintWriter writer) {
         if (PkiLocalCommand.INSPECT.equals(operation) || PkiLocalCommand.COMPLETE.equals(operation)) {
             writer.println("  --operation-id <id> (required)");
         } else {
@@ -596,12 +610,6 @@ public final class PkiCli {
                 }
             }
         }
-        if (remote && !PkiLocalCommand.INSPECT.equals(operation)) {
-            writer.println("Use --arg, --arg-int, --arg-bool or --arg-json for typed remote fields.");
-        }
-        writer.println("See zeroecho pki --help for connection and execution options.");
-        writer.flush();
-        return true;
     }
 
     private static PkiOutputMode requestedOutput(String[] arguments) {

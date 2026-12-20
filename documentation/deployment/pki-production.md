@@ -1,6 +1,6 @@
-# Production deployment from a source checkout
+# Production deployment planning and operation
 
-This guide is the operating path for a persistent Linux rootless installation.
+This guide explains production preparation and ongoing operation for a persistent Linux installation.
 For the complete command sequence from installation to CA creation, operator
 onboarding, issuance and revocation, follow
 [Set up and administer a PKI](../admin/getting-started.md).
@@ -35,24 +35,20 @@ secrets, not public certificates. Record expiry dates and a renewal change plan.
 
 ## Install and establish the first session
 
-From the source checkout, as the service owner without sudo:
+Select and complete one [container installation procedure](containers.md) using
+the planned identity, DNS, binding and storage values. For automatic
+rootless Podman provisioning, the [installer guide](rootless-podman.md#install)
+contains the complete checkout, image selection, form, service startup and
+verification sequence. For Docker or Compose, use its corresponding complete
+procedure including the browser login step.
 
-```sh
-./deploy/rootless-pki.sh install \
-  --directory "$HOME/.local/share/northstar-pki"
-```
+For an administrative hybrid SDK deployment, the automated installer supports
+the opt-in `--hybrid-sdk` fresh-install option. Production public OCSP SDK
+configuration still requires explicit operator configuration.
 
-Fill the curses form with the planned network/realm/identity values. Use distinct
-export passwords of at least eight characters and the form's permitted signing-keyring
-password. F2 validates the form and continues to the confirmations. Escape cancels
-before provisioning. The installer asks before removing a conflicting Podman
-network or enabling and starting the user services. If you decline service
-activation, use the registration and start commands in `NEXT-STEPS.txt`.
-For an administrative hybrid SDK deployment, add `--hybrid-sdk` to this **fresh
-install** command. It configures the administrative SDK at the external origin;
-it does not provision a public OCSP SDK listener/responder for production.
-The precise fields and secret/layout contract are in the
-[installer reference](rootless-podman.md#install).
+After the automated installer has finished, use the actual retained installation
+directory in the following operations (the default example below uses
+`$HOME/.local/share/northstar-pki`).
 
 Read `<installation>/NEXT-STEPS.txt`. Import `logins/web-ca.pem` as trust when
 using the generated web CA, then `logins/administrator.p12` with the export

@@ -42,16 +42,19 @@ import java.util.BitSet;
  * Complete triples are swept in row order. Incomplete triples and inactive
  * rows remain unchanged. Arrays returned by the transforms belong to the caller.
  */
-final class DpvoEngine {
+final class DpvoEngine { // NOPMD - The ordered reversible dPVO phases and boundary checks share the same raster geometry.
+    private static final int SET_BIT = 1;
+    private static final int MAX_EMBEDDED_GAP = 2;
+    private static final int MEMBERSHIP_GAP = 1;
     private static final int TRIPLE_SIZE = 3;
     private static final int MINIMUM_GROUP = 0;
     private static final int MAXIMUM_GROUP = 1;
 
     /** The marked raster, logical maps and capacities of the two embedding phases. */
-    record Encoded(byte[] marked, BitSet members, BitSet boundaries, int forwardSlots, int backwardSlots) {}
+    /* package */ record Encoded(byte[] marked, BitSet members, BitSet boundaries, int forwardSlots, int backwardSlots) {}
 
     /** The recovered raster before boundary restoration, the packed bits and both phase capacities. */
-    record Decoded(byte[] normalized, byte[] stream, int forwardSlots, int backwardSlots) {}
+    /* package */ record Decoded(byte[] normalized, byte[] stream, int forwardSlots, int backwardSlots) {}
 
     private DpvoEngine() {}
 
@@ -59,7 +62,7 @@ final class DpvoEngine {
      * Computes a safe upper bound on the total slots for every active row count.
      * A nonzero normalized median gap can yield at most one group member.
      */
-    static int[] capacityUpperBounds(byte[] cover, int width, int height) {
+    /* package */ static int[] capacityUpperBounds(byte[] cover, int width, int height) {
         Layout layout = new Layout(width, height);
         if (!layout.fits(cover)) {
             throw new IllegalArgumentException("Invalid dPVO raster geometry");
@@ -98,7 +101,7 @@ final class DpvoEngine {
      * Applies the forward and backward sweeps, supplying zero to slots after the logical stream.
      * Returns null if both phases together cannot fit the logical bits.
      */
-    static Encoded encode(byte[] cover, int width, int activeRows, byte[] stream, int logicalBits) {
+    /* package */ static Encoded encode(byte[] cover, int width, int activeRows, byte[] stream, int logicalBits) {
         Encoded encoded = encodePrefix(cover, width, activeRows, stream, logicalBits);
         return encoded.forwardSlots() + encoded.backwardSlots() < logicalBits ? null : encoded;
     }
@@ -107,7 +110,7 @@ final class DpvoEngine {
      * Completes one cycle even when only a prefix of the supplied bits fits.
      * I-DPVO continues from this raster with the next orientation.
      */
-    static Encoded encodePrefix(byte[] cover, int width, int activeRows, byte[] stream, int logicalBits) {
+    /* package */ static Encoded encodePrefix(byte[] cover, int width, int activeRows, byte[] stream, int logicalBits) {
         Layout layout = new Layout(width, activeRows);
         if (!layout.fits(cover) || logicalBits < 0 || stream == null
                 || stream.length < Math.ceilDiv(logicalBits, Byte.SIZE)) {
@@ -131,10 +134,10 @@ final class DpvoEngine {
                 embedSample(marked, minimum, middle, -1, bits);
                 embedSample(marked, maximum, middle, 1, bits);
                 int median = sample(marked, middle);
-                if (median - sample(marked, minimum) > 1) {
+                if (median - sample(marked, minimum) > MEMBERSHIP_GAP) {
                     members.set(2 * ordinal + MINIMUM_GROUP);
                 }
-                if (sample(marked, maximum) - median > 1) {
+                if (sample(marked, maximum) - median > MEMBERSHIP_GAP) {
                     members.set(2 * ordinal + MAXIMUM_GROUP);
                 }
                 ordinal++;
@@ -153,7 +156,7 @@ final class DpvoEngine {
      * Inverts both sweeps and requires all slots beyond the logical stream to contain zero.
      * The caller supplies the complete membership map, after decoding the format's gap flags.
      */
-    static Decoded decode(byte[] marked, int width, int activeRows, BitSet members, int logicalBits)
+    /* package */ static Decoded decode(byte[] marked, int width, int activeRows, BitSet members, int logicalBits)
             throws IOException {
         Layout layout = new Layout(width, activeRows);
         if (!layout.fits(marked) || members == null || members.length() > 2 * layout.triples()
@@ -203,7 +206,7 @@ final class DpvoEngine {
     }
 
     /** Restores the original boundary samples flagged by their whole-raster indices. */
-    static void restoreBoundaries(byte[] normalized, BitSet full) throws IOException {
+    /* package */ static void restoreBoundaries(byte[] normalized, BitSet full) throws IOException {
         if (normalized == null || full == null || full.length() > normalized.length) {
             throw new IOException("Invalid dPVO boundary map");
         }
@@ -298,7 +301,7 @@ final class DpvoEngine {
         int gap = Math.abs(value - sample(samples, predictor));
         if (gap != 0) {
             int change = gap > 2 ? 1 : gap - 1;
-            if (gap <= 2) {
+            if (gap <= MAX_EMBEDDED_GAP) {
                 bits.append(change);
             }
             samples[chosen] = (byte) (value - direction * change);
@@ -334,7 +337,7 @@ final class DpvoEngine {
     }
 
     private static int middleIndex(int offset, int ranks) {
-        return offset + (3 - minimumRank(ranks) - maximumRank(ranks));
+        return offset + 3 - minimumRank(ranks) - maximumRank(ranks);
     }
 
     private static int bit(byte[] bytes, int index) {
@@ -346,62 +349,70 @@ final class DpvoEngine {
     }
 
     private record Layout(int width, int activeRows) {
-        boolean fits(byte[] raster) {
+        /* package */ boolean fits(byte[] raster) {
             return raster != null && width >= TRIPLE_SIZE && activeRows >= 1
                     && raster.length % width == 0 && activeRows <= raster.length / width;
         }
 
-        int triplesPerRow() {
+        /* package */ int triplesPerRow() {
             return width / TRIPLE_SIZE;
         }
 
-        int triples() {
+        /* package */ int triples() {
             return activeRows * triplesPerRow();
         }
 
-        int offset(int ordinal) {
+        /* package */ int offset(int ordinal) {
             int perRow = triplesPerRow();
             return ordinal / perRow * width + ordinal % perRow * TRIPLE_SIZE;
         }
     }
 
+    /** Applies one reversible sample operation to a selected pair. */
     @FunctionalInterface
     private interface PairTransform {
+        /**
+         * Applies the selected transformation to a sample using its predictor.
+         * @param chosen sample to change
+         * @param predictor sample predicting its value
+         */
         void apply(int chosen, int predictor);
     }
 
+    /** Consumes logical bits and provides zero padding after their end. */
     private static final class SlotReader {
         private final byte[] stream;
         private final int logicalBits;
         private int used;
 
-        SlotReader(byte[] stream, int logicalBits) {
+        /* package */ SlotReader(byte[] stream, int logicalBits) {
             this.stream = stream;
             this.logicalBits = logicalBits;
         }
 
-        int take() {
+        /* package */ int take() {
             int index = used++;
             return index < logicalBits ? bit(stream, index) : 0;
         }
     }
 
+    /** Accumulates recovered slot values for validation and stream reconstruction. */
     private static final class SlotWriter {
         private final byte[] data;
         private int used;
 
-        SlotWriter(int capacity) {
+        /* package */ SlotWriter(int capacity) {
             data = new byte[Math.ceilDiv(capacity, Byte.SIZE)];
         }
 
-        void append(int value) {
-            if (value == 1) {
+        /* package */ void append(int value) {
+            if (value == SET_BIT) {
                 setBit(data, used);
             }
             used++;
         }
 
-        void copyLogicalBits(byte[] result, int firstSlot, int logicalBits) throws IOException {
+        /* package */ void copyLogicalBits(byte[] result, int firstSlot, int logicalBits) throws IOException {
             for (int slot = 0; slot < used; slot++) {
                 if (bit(data, slot) != 0) {
                     int index = firstSlot + slot;

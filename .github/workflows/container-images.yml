@@ -55,6 +55,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install workflow test dependencies
+        run: python3 -m pip install PyYAML==6.0.2
       - name: Select image names and version
         id: images
         env:
@@ -80,6 +85,7 @@ jobs:
           prefix="ghcr.io/${REPOSITORY,,}"
           echo "server=$prefix-pki-server:$tag" >> "$GITHUB_OUTPUT"
           echo "nginx=$prefix-pki-nginx:$tag" >> "$GITHUB_OUTPUT"
+          echo "cli=$prefix-pki-cli:$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "versioned=$versioned" >> "$GITHUB_OUTPUT"
           echo "Source revision: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -88,10 +94,11 @@ jobs:
           python3 -m unittest discover -s deploy -p test_compose_distribution.py
           python3 -m unittest discover -s tools -p test_container_image_workflow.py
       - uses: docker/setup-buildx-action@v3
-      - name: Build server and web images
+      - name: Build container images
         env:
           SERVER_IMAGE: ${{ steps.images.outputs.server }}
           NGINX_IMAGE: ${{ steps.images.outputs.nginx }}
+          CLI_IMAGE: ${{ steps.images.outputs.cli }}
           VERSION: ${{ steps.images.outputs.version }}
         run: |
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -115,23 +122,35 @@ jobs:
             --label "org.opencontainers.image.title=ZeroEcho PKI Web Console" \
             --label "org.opencontainers.image.description=ZeroEcho PKI administration console and nginx mutual-TLS proxy. Publishes HTTPS 8443 and HTTP 80; requires edge TLS, administrator trust and upstream TLS mounts, plus the matching zeroecho-pki-server image. This product includes software developed by the Egothor project." \
             -f deploy/nginx/Dockerfile -t "$NGINX_IMAGE" .
+          docker buildx build --load --platform linux/amd64 --target runtime \
+            --build-arg "ZEROECHO_BUILD_VERSION=$VERSION" "${labels[@]}" \
+            --label "org.opencontainers.image.documentation=$source_url/blob/$GITHUB_SHA/documentation/deployment/image-pki-cli.md" \
+            --label "org.opencontainers.image.title=ZeroEcho PKI CLI" \
+            --label "org.opencontainers.image.description=ZeroEcho command-line PKI automation for local certificate authority, certificate request and issuance workflows. This product includes software developed by the Egothor project." \
+            -f deploy/pki-cli/Dockerfile -t "$CLI_IMAGE" .
+      - name: Verify PKI CLI image lifecycle
+        env:
+          CLI_IMAGE: ${{ steps.images.outputs.cli }}
+        run: python3 deploy/test_pki_cli_image.py --engine docker --image "$CLI_IMAGE"
       - name: Authenticate to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish both built images
+      - name: Publish built images
         env:
           SERVER_IMAGE: ${{ steps.images.outputs.server }}
           NGINX_IMAGE: ${{ steps.images.outputs.nginx }}
+          CLI_IMAGE: ${{ steps.images.outputs.cli }}
           VERSION: ${{ steps.images.outputs.version }}
           VERSIONED: ${{ steps.images.outputs.versioned }}
         run: |
           pending=()
-          # Check both release tags before pushing. Resume a partial publication
+          images=("$SERVER_IMAGE" "$NGINX_IMAGE" "$CLI_IMAGE")
+          # Check all release tags before pushing. Resume a partial publication
           # only when the retained image records this exact release and revision.
-          for image in "$SERVER_IMAGE" "$NGINX_IMAGE"; do
+          for image in "${images[@]}"; do
             if [[ "$VERSIONED" == false ]]; then
               pending+=("$image")
             elif output=$(docker pull "$image" 2>&1); then
@@ -152,7 +171,8 @@ jobs:
           for image in "${pending[@]}"; do
             docker push "$image"
           done
-          for image in "$SERVER_IMAGE" "$NGINX_IMAGE"; do
+          verified=()
+          for image in "${images[@]}"; do
             digests=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image")
             digest=""
             while IFS= read -r candidate; do
@@ -165,11 +185,13 @@ jobs:
             remote=$(docker buildx imagetools inspect "$image")
             remote_digest=$(awk '$1 == "Digest:" { print $2; exit }' <<< "$remote")
             test "$remote_digest" = "${digest##*@}"
-            printf -- '- `%s` (`%s`)\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+            verified+=("$(printf -- '- `%s` (`%s`)' "$image" "$digest")")
           done
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
           {
+            printf '%s\n' "${verified[@]}"
             echo "Install the matching image pair using the [container installation guide]($source_url/documentation/deployment/containers.md)."
             echo "- [PKI server image reference]($source_url/documentation/deployment/image-pki-server.md)"
             echo "- [nginx web console image reference]($source_url/documentation/deployment/image-nginx.md)"
+            echo "- [Standalone PKI CLI image and automation guide]($source_url/documentation/deployment/image-pki-cli.md)"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -41,7 +41,16 @@ import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.Code;
 import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.ElementKind;
 
 /** Inspects JPEG marker framing and common frame/scan headers without decoding entropy codes. */
-final class JpegCarrierInspection {
+final class JpegCarrierInspection { // NOPMD - The JPEG marker grammar requires ordered checks for framing, headers and scan data.
+    private static final int MARKER_PREFIX = 255;
+    private static final int MIN_SCAN_LENGTH = 8;
+    private static final int MIN_FRAME_LENGTH = 11;
+    private static final int HIERARCHICAL_PROGRESSION = 0xde;
+    private static final int DEFINE_LINES_LENGTH = 4;
+    private static final int DEFINE_LINES = 0xdc;
+    private static final int START_SCAN = 0xda;
+    private static final int LENGTH_BYTES = 2;
+    private static final int END_IMAGE = 0xd9;
     private static final int MAX_SCANS = 256;
     private static final long MAX_SAMPLE_SCAN_AREA = 96_000_000;
     private static final byte[] ICC = "ICC_PROFILE\0".getBytes(StandardCharsets.US_ASCII);
@@ -57,11 +66,11 @@ final class JpegCarrierInspection {
         Arrays.fill(components, -1);
     }
 
-    static void inspect(CarrierStructure result) throws IOException {
+    /* package */ static void inspect(CarrierStructure result) throws IOException {
         new JpegCarrierInspection(result).inspect();
     }
 
-    private void inspect() throws IOException {
+    private void inspect() throws IOException { // NOPMD - The JPEG marker grammar requires ordered checks for framing, headers and scan data.
         result.add("SOI", 0, 0, ElementKind.MARKER);
         int limit = result.bytes.length;
         boolean inScan = false;
@@ -73,7 +82,7 @@ final class JpegCarrierInspection {
                     break;
                 }
             }
-            if (result.u8(offset++) != 255) {
+            if (result.u8(offset++) != MARKER_PREFIX) {
                 result.invalidate(Code.INVALID_IDENTIFIER, offset - 1);
                 return;
             }
@@ -91,7 +100,7 @@ final class JpegCarrierInspection {
             }
             boolean cameFromScan = inScan;
             inScan = false;
-            if (code == 0xd9) {
+            if (code == END_IMAGE) {
                 result.add("EOI", marker, 0, ElementKind.MARKER);
                 finish(marker, offset);
                 return;
@@ -105,7 +114,7 @@ final class JpegCarrierInspection {
                 inScan = code == 1 && cameFromScan;
                 continue;
             }
-            if (limit - offset < 2) {
+            if (limit - offset < LENGTH_BYTES) {
                 result.invalidate(Code.INVALID_LENGTH, marker);
                 return;
             }
@@ -119,11 +128,11 @@ final class JpegCarrierInspection {
                     code == 0xfe || (code >= 0xe0 && code <= 0xef) ? ElementKind.METADATA : ElementKind.MARKER);
             if (isFrame(code)) {
                 frame(code, marker, data, length);
-            } else if (code == 0xda) {
+            } else if (code == START_SCAN) {
                 scanHeader(marker, data, length);
                 inScan = true;
-            } else if (code == 0xdc) {
-                if (length < 4) {
+            } else if (code == DEFINE_LINES) {
+                if (length < DEFINE_LINES_LENGTH) {
                     result.invalidate(Code.INVALID_LENGTH, marker);
                 } else if (!cameFromScan || scans != 1 || result.u16(data) == 0) {
                     result.invalidate(Code.INVALID_HEADER, marker);
@@ -131,7 +140,7 @@ final class JpegCarrierInspection {
                     result.height = result.u16(data);
                 }
                 result.unsupported(Code.UNSUPPORTED_PROFILE, marker);
-            } else if (code == 0xde) {
+            } else if (code == HIERARCHICAL_PROGRESSION) {
                 hierarchical = true;
                 result.unsupported(Code.UNSUPPORTED_PROFILE, marker);
             } else if (code == 0xdd && length != 4) {
@@ -158,8 +167,8 @@ final class JpegCarrierInspection {
         result.end = offset;
     }
 
-    private void frame(int code, int marker, int data, int length) {
-        if (length < 11) {
+    private void frame(int code, int marker, int data, int length) { // NOPMD - The JPEG marker grammar requires ordered checks for framing, headers and scan data.
+        if (length < MIN_FRAME_LENGTH) {
             result.invalidate(Code.INVALID_LENGTH, marker);
             return;
         }
@@ -204,14 +213,14 @@ final class JpegCarrierInspection {
         }
     }
 
-    private void scanHeader(int marker, int data, int length) throws IOException {
+    private void scanHeader(int marker, int data, int length) throws IOException { // NOPMD - The JPEG marker grammar requires ordered checks for framing, headers and scan data.
         if (++scans > MAX_SCANS) {
             throw new IOException("JPEG exceeds the 256-scan inspection limit");
         }
         if (frame == -1) {
             result.invalidate(Code.INVALID_ORDER, marker);
         }
-        if (length < 8) {
+        if (length < MIN_SCAN_LENGTH) {
             result.invalidate(Code.INVALID_LENGTH, marker);
             return;
         }
@@ -258,12 +267,12 @@ final class JpegCarrierInspection {
                 && upper <= 13 && lower <= 13 && (upper == 0 || upper == lower + 1);
     }
 
-    private int scan(int offset) throws IOException {
-        int start = offset;
+    private int scan(int start) throws IOException {
+        int offset = start;
         boolean dataSeen = false;
         int limit = result.bytes.length;
         while (offset < limit) {
-            if (result.u8(offset++) != 255) {
+            if (result.u8(offset++) != MARKER_PREFIX) {
                 dataSeen = true;
                 continue;
             }

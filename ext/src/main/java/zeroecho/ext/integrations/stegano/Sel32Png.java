@@ -53,11 +53,11 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
  * Validates and serializes bounded 8-bit grayscale PNGs for reversible data hiding.
  * The sample plane is read directly from the raster and ancillary metadata is discarded.
  */
-final class Sel32Png {
+final class Sel32Png { // NOPMD CyclomaticComplexity - Encoded PNG validation and bounded raster IO form one codec.
 
-    static final int MIN_DIMENSION = 2;
-    static final int MAX_DIMENSION = 1024;
-    static final int MAX_ENCODED_BYTES = 8 * 1024 * 1024;
+    /* package */ static final int MIN_DIMENSION = 2;
+    /* package */ static final int MAX_DIMENSION = 1024;
+    /* package */ static final int MAX_ENCODED_BYTES = 8 * 1024 * 1024;
 
     private static final byte[] SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     private static final int IHDR = 0x49484452;
@@ -76,16 +76,16 @@ final class Sel32Png {
     };
 
     /** Unsigned samples represented by their bytes in row-major order. */
-    record Image(int width, int height, byte[] pixels) {}
+    /* package */ record Image(int width, int height, byte[] pixels) {}
 
     private Sel32Png() {}
 
-    static boolean dimensionsSupported(int width, int height) {
+    /* package */ static boolean dimensionsSupported(int width, int height) {
         return width >= MIN_DIMENSION && width <= MAX_DIMENSION
                 && height >= MIN_DIMENSION && height <= MAX_DIMENSION;
     }
 
-    static Image read(byte[] png) throws IOException {
+    /* package */ static Image read(byte[] png) throws IOException {
         byte[] rasterPng = preflight(png);
         validateImageData(rasterPng);
         Iterator<ImageReader> readers = ImageIO.getImageReadersByFormatName("png");
@@ -108,7 +108,7 @@ final class Sel32Png {
         }
     }
 
-    static byte[] write(Image image) throws IOException {
+    /* package */ static byte[] write(Image image) throws IOException {
         int width = image.width();
         int height = image.height();
         if (!dimensionsSupported(width, height) || image.pixels().length != width * height) {
@@ -128,7 +128,7 @@ final class Sel32Png {
         return encoded.toByteArray();
     }
 
-    private static byte[] preflight(byte[] png) throws IOException {
+    private static byte[] preflight(byte[] png) throws IOException { // NOPMD CyclomaticComplexity - PNG chunk ordering, CRC and bounds are validated in a single pass.
         if (png.length < SIGNATURE.length + CHUNK_OVERHEAD + IHDR_BYTES || png.length > MAX_ENCODED_BYTES
                 || !Arrays.equals(png, 0, SIGNATURE.length, SIGNATURE, 0, SIGNATURE.length)) {
             throw new IOException("Invalid PNG signature or encoded length");
@@ -205,10 +205,9 @@ final class Sel32Png {
         ByteBuffer bytes = ByteBuffer.wrap(png);
         int header = SIGNATURE.length + 8;
         int remaining = scanlineBytes(bytes.getInt(header), bytes.getInt(header + 4), bytes.get(header + 12));
-        Inflater inflater = new Inflater();
         byte[] scratch = new byte[8192];
         boolean unusedBytes = false;
-        try {
+        try (Inflater inflater = new Inflater()) {
             int offset = SIGNATURE.length + CHUNK_OVERHEAD + IHDR_BYTES;
             while (bytes.getInt(offset + 4) == IDAT) {
                 int length = bytes.getInt(offset);
@@ -228,17 +227,16 @@ final class Sel32Png {
             }
         } catch (DataFormatException exception) {
             throw new IOException("Invalid PNG zlib datastream", exception);
-        } finally {
-            inflater.end();
         }
     }
 
     private static int countImageData(Inflater inflater, byte[] scratch, int remaining)
             throws DataFormatException, IOException {
         // ImageIO can stop after the expected rows without consuming the zlib footer.
+        int bytesRemaining = remaining;
         while (!inflater.finished()) {
-            int count = inflater.inflate(scratch, 0, Math.min(scratch.length, remaining + 1));
-            if (count > remaining) {
+            int count = inflater.inflate(scratch, 0, Math.min(scratch.length, bytesRemaining + 1));
+            if (count > bytesRemaining) {
                 throw new IOException("PNG zlib datastream exceeds the declared raster");
             }
             if (count == 0) {
@@ -247,9 +245,9 @@ final class Sel32Png {
                 }
                 throw new IOException("PNG zlib datastream did not make progress");
             }
-            remaining -= count;
+            bytesRemaining -= count;
         }
-        return remaining;
+        return bytesRemaining;
     }
 
     private static int scanlineBytes(int width, int height, int interlace) {

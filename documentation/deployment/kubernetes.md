@@ -1,7 +1,12 @@
-# Kubernetes
+# Kubernetes reference manifests
 
+These manifests are an integration blueprint for cluster operators, not a
+qualified fresh-cluster installer. The supplied YAML has been parse-checked;
+cluster-specific provisioning and offline realm initialization must be completed
+by the operator. For a complete guided Linux installation, select a procedure
+from [Container installation](containers.md).
 
-The qualified baseline is fresh empty v18; no earlier-store/PVC migration is
+The qualified PKI storage baseline is fresh empty v18; no earlier-store/PVC migration is
 supplied. See [earlier-deployment boundaries](operations.md#mount-layout-and-earlier-deployments).
 Mount the writable `store-container` parent, with PKI state in `store/` and
 server-control state outside that child. The entrypoint refuses a legacy root;
@@ -30,8 +35,9 @@ replicas) fronted by a Service.
 
 ## Namespace, configuration, and secrets
 
-The first manifest defines the namespace and the read-only configuration and secret
-objects.
+The first manifest illustrates the namespace, read-only configuration and secret
+objects. Create the namespace first; supply actual site-specific values instead of
+applying the placeholder documents.
 
 - A **ConfigMap** carries the server configuration as `server-config.json`.
 - A **ConfigMap** carries the certificate-profile documents, one key per file;
@@ -41,21 +47,45 @@ objects.
 - A **Secret** carries the health-probe client identity, projected read-only at
   `/etc/zeroecho/health`.
 
-Create the password and TLS Secrets from literals and files rather than committing
-values:
+Prepare actual configuration and secrets in a private local directory outside
+source control. Use the same TLS file contract as the
+[server and nginx image references](image-pki-server.md). The following example
+assumes a cluster-operator provisioned directory `SITE` containing the named
+configuration files, the five profile JSON files and TLS inputs.
+`server-passwords.conf` contains the four runtime passwords as literal
+`NAME=value` assignments. Projected secrets and ConfigMaps must match the
+cluster paths in the server configuration.
 
 ```bash
+read -r -p 'Absolute prepared site directory: ' SITE
+test -d "$SITE" || exit 1
+kubectl create namespace zeroecho-pki
+kubectl -n zeroecho-pki create configmap pki-server-config \
+  --from-file="$SITE/server-config.json" --from-file="$SITE/profile-bootstrap.json"
+kubectl -n zeroecho-pki create configmap pki-server-profiles --from-file="$SITE/profiles"
 kubectl -n zeroecho-pki create secret generic pki-server-secrets \
-  --from-literal=ZEROECHO_KEYRING_PASSWORD=... \
-  --from-literal=ZEROECHO_TLS_KEYSTORE_PASSWORD=... \
-  --from-literal=ZEROECHO_PROXY_TRUSTSTORE_PASSWORD=... \
-  --from-literal=ZEROECHO_ADMIN_TRUSTSTORE_PASSWORD=...
-
+  --from-env-file="$SITE/server-passwords.conf"
 kubectl -n zeroecho-pki create secret generic pki-server-tls \
-  --from-file=server-identity.p12 \
-  --from-file=proxy-transport-trust.p12 \
-  --from-file=administrators-trust.p12
+  --from-file="$SITE/tls/server/server-identity.p12" \
+  --from-file="$SITE/tls/server/proxy-transport-trust.p12" \
+  --from-file="$SITE/tls/server/administrators-trust.p12"
+kubectl -n zeroecho-pki create secret generic pki-server-health \
+  --from-file="$SITE/tls/health/health-client.pem" \
+  --from-file="$SITE/tls/health/health-client-key.pem" \
+  --from-file="$SITE/tls/health/health-ca.pem"
+kubectl -n zeroecho-pki create secret generic pki-ui-edge-tls \
+  --from-file="$SITE/tls/edge/edge.crt" --from-file="$SITE/tls/edge/edge.key"
+kubectl -n zeroecho-pki create secret generic pki-ui-admin-trust \
+  --from-file="$SITE/tls/admin-trust/admin-ca-bundle.pem"
+kubectl -n zeroecho-pki create secret generic pki-ui-upstream-tls \
+  --from-file="$SITE/tls/upstream/proxy-client.crt" \
+  --from-file="$SITE/tls/upstream/proxy-client.key" \
+  --from-file="$SITE/tls/upstream/pki-server-ca.pem"
 ```
+
+Set `SITE` to the actual dedicated input directory before running these commands.
+For an existing namespace, manage the existing objects through your normal
+cluster configuration and secrets process.
 
 The configuration ConfigMap uses absolute in-container paths throughout — the TLS
 stores at `/etc/zeroecho/tls/...`, the store, keyring, artifacts, audit, and
@@ -86,7 +116,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
-        fsGroup: 10001                 # makes the mounted PVCs writable by the runtime user
+        fsGroup: 10001                 # storage provisioning must also enforce private modes
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: pki-server
@@ -207,15 +237,43 @@ it, because nginx is where the administrator certificate is verified.
     termination and the RFC 9440 forwarding. See
     [Security hardening](security-hardening.md).
 
-## Applying the manifests
+## Before deploying to the cluster
+
+Complete these cluster-specific prerequisites before applying the workload
+manifests. The reference files contain placeholder values and local image names.
+
+- Select matching published image tags or digests for the server and nginx,
+  configure registry pull credentials for private packages, and set the
+  actual DNS name, edge port and ingress/load balancer configuration.
+- Supply actual schema-v8 server configuration, profile bootstrap configuration,
+  certificate commitments, profiles and six Secrets as described above.
+- Provision the four persistent volumes for the single server replica with
+  local POSIX storage semantics, correct UID/GID and private keyring/store
+  permissions. Verify the actual projected TLS file permissions. An `fsGroup`
+  setting alone does not establish suitable permissions.
+- Initialize the keyring and administrator/approver identities offline against
+  the retained PVCs, before starting the permanent server. Use the matching
+  server image, its native configuration validator and
+  `zeroecho-pki-admin-bootstrap` with the actual configuration. The
+  [offline initialization contract](containers-podman-compose.md#7-initialize-a-fresh-realm-offline)
+  shows the equivalent operations for a dedicated container host. Adapt them
+  to a temporary cluster workload mounting the prepared volumes and ensure
+  exclusive access. The reference manifests do not implement a bootstrap Job.
+- Verify that the server's readiness probe succeeds and the edge's mTLS trust
+  configuration matches the public DNS and the backend identity.
+
+Apply only the operator-prepared workload manifests once these requirements
+are met. For example, from a private directory containing the adapted files:
 
 ```bash
-kubectl apply -f deploy/k8s/00-namespace-config.yaml
-kubectl apply -f deploy/k8s/10-pki-server.yaml
-kubectl apply -f deploy/k8s/20-nginx.yaml
+kubectl apply -f ./10-pki-server.yaml
+kubectl -n zeroecho-pki rollout status statefulset/pki-server --timeout=180s
+kubectl apply -f ./20-nginx.yaml
+kubectl -n zeroecho-pki rollout status deployment/pki-ui --timeout=180s
+kubectl -n zeroecho-pki get pods,svc
 ```
 
-Replace the placeholder Secrets and the example configuration and profile values
-with your realm's own before applying. See [Configuration](configuration.md) for
-the field-by-field contract and [Operations](operations.md) for backup, upgrade,
-and recovery procedures.
+The published endpoint must pass the same administrator mTLS
+`/health/ready` check as the [complete Linux installation procedures](containers.md).
+Use [Configuration](configuration.md) and [Operations](operations.md)
+for the configuration, backup, upgrade and recovery contracts.

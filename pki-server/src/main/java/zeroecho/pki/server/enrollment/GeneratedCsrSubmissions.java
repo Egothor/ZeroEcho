@@ -33,6 +33,8 @@
  ******************************************************************************/
 package zeroecho.pki.server.enrollment;
 
+import zeroecho.pki.api.credential.Credential;
+import zeroecho.pki.api.hybrid.sdk.ParsedHybridSdkRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -46,6 +48,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -79,7 +82,7 @@ import zeroecho.pki.server.ServerControlStore;
  * Callers enforce authentication, scoped submit rights and issuance approval before
  * invoking this service. This service never accepts or stores key exports.</p>
  */
-public final class GeneratedCsrSubmissions {
+public final class GeneratedCsrSubmissions { // NOPMD CyclomaticComplexity - One durable custody service owns admission, quotas, fences and recovery; individual methods remain checked.
     private static final String NAMESPACE = ServerControlStore.GENERATED_CSR_SUBMISSION;
     private static final String FENCE_NAMESPACE = ServerControlStore.GENERATED_CSR_ISSUANCE_FENCE;
     private static final String BLOCKED_FENCE = "blocked";
@@ -286,7 +289,7 @@ public final class GeneratedCsrSubmissions {
                 ServerControlStore.ProtocolRecord record = next.orElseThrow();
                 Stored stored = decode(record);
                 if (stored.payload().isEmpty() && !stored.aborted()) {
-                    abort(new Reservation(stored, record.commitment()));
+                    abort(new Reservation(stored, record.commitment())); // NOPMD AvoidInstantiatingObjectsInLoops - Each reservation binds a distinct record and CAS commitment.
                 }
             }
         }
@@ -387,7 +390,7 @@ public final class GeneratedCsrSubmissions {
     public void abort(Reservation reservation) {
         Objects.requireNonNull(reservation, "reservation");
         synchronized (control) { // NOPMD AvoidSynchronizedStatement - The tombstone competes with exact completion by CAS.
-            var record = control.protocolRecord(NAMESPACE, reservation.id()).orElseThrow(GeneratedCsrSubmissions::unavailable);
+            ServerControlStore.ProtocolRecord record = control.protocolRecord(NAMESPACE, reservation.id()).orElseThrow(GeneratedCsrSubmissions::unavailable);
             if (!record.commitment().equals(reservation.commitment)) {
                 return;
             }
@@ -460,7 +463,7 @@ public final class GeneratedCsrSubmissions {
      */
     public Page listForReview(Optional<String> after, int limit, Predicate<Submission> visible) {
         Objects.requireNonNull(visible, "visible");
-        var page = listAccepted(after, limit, record -> visible.test(record.submission()));
+        StoredPage page = listAccepted(after, limit, record -> visible.test(record.submission()));
         return new Page(page.items().stream().map(Stored::submission).toList(), page.next());
     }
 
@@ -484,7 +487,7 @@ public final class GeneratedCsrSubmissions {
      */
     public OwnedPage listOwned(String principal, Optional<String> after, int limit) {
         requireIdentifier(principal);
-        var page = listAccepted(after, limit, record -> record.owner().equals(principal));
+        StoredPage page = listAccepted(after, limit, record -> record.owner().equals(principal));
         return new OwnedPage(page.items().stream().map(record -> new OwnedRequest(record.attempt(), record.submission())).toList(),
                 page.next());
     }
@@ -497,7 +500,7 @@ public final class GeneratedCsrSubmissions {
             throw new IllegalArgumentException("Invalid generated CSR result page bound");
         }
         // Control keys are hashed independently of record IDs. Retain the smallest visible IDs only.
-        TreeMap<String, Stored> page = new TreeMap<>();
+        NavigableMap<String, Stored> page = new TreeMap<>();
         try (ServerControlStore.ProtocolCursor cursor = control.protocolSnapshot(NAMESPACE)) {
             Optional<ServerControlStore.ProtocolRecord> next;
             while ((next = cursor.next()).isPresent()) {
@@ -535,7 +538,7 @@ public final class GeneratedCsrSubmissions {
             Optional<String> current = fence(submissionId);
             if (current.isPresent()) {
                 String value = current.orElseThrow();
-                if (value.equals(BLOCKED_FENCE)) {
+                if (BLOCKED_FENCE.equals(value)) {
                     return BlockResult.ALREADY_BLOCKED;
                 }
                 if (value.startsWith(ISSUANCE_FENCE_PREFIX)) {
@@ -688,7 +691,7 @@ public final class GeneratedCsrSubmissions {
         return findSigning(stored)
                 .flatMap(SemanticSigningOperation::completedCredentialId)
                 .map(credentialId -> {
-                    var credential = session.repository().credential(credentialId).orElseThrow(GeneratedCsrSubmissions::unavailable);
+                    Credential credential = session.repository().credential(credentialId).orElseThrow(GeneratedCsrSubmissions::unavailable);
                     if (!credential.issuerRef().caId().equals(binding.target().authorityId())
                             || !credential.issuerRef().issuerId().equals(binding.issuerId())
                             || !credential.issuerRef().chainPathId().equals(binding.pathId())
@@ -716,10 +719,10 @@ public final class GeneratedCsrSubmissions {
         }
         ParsedCertificationRequest parsed;
         if (stored.hybridProof().isPresent()) {
-            var sdk = HybridSdkProofs.parse(payload);
-            var access = new AccessContext(new Principal("ADMIN_PRINCIPAL", stored.owner()),
+            ParsedHybridSdkRequest sdk = HybridSdkProofs.parse(payload);
+            AccessContext access = new AccessContext(new Principal("ADMIN_PRINCIPAL", stored.owner()),
                     new Purpose("request.generate"), Optional.empty(), Optional.empty());
-            var retainedProof = stored.hybridProof().orElseThrow();
+            GeneratedCsrHybridProof.Evidence retainedProof = stored.hybridProof().orElseThrow();
             if (!MessageDigest.isEqual(retainedProof.primary().field(2), realm.value().getBytes(StandardCharsets.UTF_8))
                     || !MessageDigest.isEqual(retainedProof.target().field(3), stored.owner().getBytes(StandardCharsets.UTF_8))) {
                 throw new IllegalArgumentException("Generated CSR hybrid proof is outside the retained request");
@@ -775,9 +778,7 @@ public final class GeneratedCsrSubmissions {
                     if (owned) {
                         principalRecent++;
                     }
-                    if (realmRecent > rate.maximumRealmAttempts() || principalRecent > rate.maximumPrincipalAttempts()) {
-                        throw new Capacity("Generated CSR admission rate exhausted");
-                    }
+                    requireAdmissionRate(rate, realmRecent, principalRecent);
                 }
                 if (retainedBytes > limits.maximumRetainedBytes() || realmCount > limits.maximumRealmCount()
                         || principalCount > limits.maximumPrincipalCount()) {
@@ -790,19 +791,25 @@ public final class GeneratedCsrSubmissions {
         }
     }
 
+    private static void requireAdmissionRate(AdmissionRate rate, int realmRecent, int principalRecent) {
+        if (realmRecent > rate.maximumRealmAttempts() || principalRecent > rate.maximumPrincipalAttempts()) {
+            throw new Capacity("Generated CSR admission rate exhausted");
+        }
+    }
+
     private Optional<String> fence(String id) {
         return control.protocolRecord(FENCE_NAMESPACE, id).map(GeneratedCsrSubmissions::decodeFence);
     }
 
     private void writeFence(String id, String value, Optional<String> expected) {
         byte[] bytes = value.getBytes(StandardCharsets.US_ASCII);
-        var record = new ServerControlStore.ProtocolRecord(FENCE_NAMESPACE, id, sha256(bytes), bytes);
+        ServerControlStore.ProtocolRecord record = new ServerControlStore.ProtocolRecord(FENCE_NAMESPACE, id, sha256(bytes), bytes);
         control.mutateProtocol(List.of(new ServerControlStore.ProtocolMutation(record,
                 expected.map(prior -> sha256(prior.getBytes(StandardCharsets.US_ASCII))))));
     }
 
     private static boolean lossReported(String value) {
-        return value.equals(BLOCKED_FENCE) || value.startsWith(LOSS_FENCE_PREFIX);
+        return BLOCKED_FENCE.equals(value) || value.startsWith(LOSS_FENCE_PREFIX);
     }
 
     private static String decodeFence(ServerControlStore.ProtocolRecord record) {
@@ -895,19 +902,27 @@ public final class GeneratedCsrSubmissions {
             boolean aborted = input.readBoolean();
             GeneratedCsrPolicy.Binding binding = readBinding(input);
             int length = input.readInt();
-            if (length < 0 || length > MAX_DER_BYTES || length >= input.available()) {
-                throw unavailable();
-            }
+            requireDerLength(length, input.available());
             byte[] der = input.readNBytes(length);
             Optional<GeneratedCsrHybridProof.Evidence> proof = input.readBoolean()
                     ? Optional.of(readProof(input)) : Optional.empty();
-            if (input.available() != 0 || length == 0 && proof.isPresent() || length > 0 && aborted) {
-                throw unavailable();
-            }
+            requirePayloadState(input.available(), length, proof.isPresent(), aborted);
             return new Stored(owner, attempt, new Submission(record.recordId(), length == 0 ? "" : sha256(der), binding, createdAt),
                     length == 0 ? Optional.empty() : Optional.of(new X509EnrollmentPayload(X509EnrollmentPayload.Kind.PKCS10, der)), proof, aborted);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalStateException(UNAVAILABLE, invalid);
+        }
+    }
+
+    private static void requireDerLength(int length, int remaining) {
+        if (length < 0 || length > MAX_DER_BYTES || length >= remaining) {
+            throw unavailable();
+        }
+    }
+
+    private static void requirePayloadState(int remaining, int length, boolean proofPresent, boolean aborted) {
+        if (remaining != 0 || length == 0 && proofPresent || length > 0 && aborted) {
+            throw unavailable();
         }
     }
 

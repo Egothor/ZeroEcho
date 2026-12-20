@@ -42,10 +42,10 @@ import java.util.Arrays;
  * Pixel and payload arrays belong to their callers. Embedding and recovery return new arrays.
  */
 final class Sel32Engine {
-    static final int SELECTED = 0;
-    static final int FIXED = 1;
-    static final int TILE_SIZE = 32;
-    static final int MAP_BYTES_PER_TILE = TILE_SIZE * TILE_SIZE / Byte.SIZE;
+    /* package */ static final int SELECTED = 0;
+    /* package */ static final int FIXED = 1;
+    /* package */ static final int TILE_SIZE = 32;
+    /* package */ static final int MAP_BYTES_PER_TILE = TILE_SIZE * TILE_SIZE / Byte.SIZE;
 
     private static final int MAX_THRESHOLD = 6;
     private static final int MAX_COMPLEXITY = 5 * 255;
@@ -54,27 +54,27 @@ final class Sel32Engine {
     private Sel32Engine() {
     }
 
-    record Attempt(byte[] marked, byte[] map, int tiles, long activeDistortion) {
+    /* package */ record Attempt(byte[] marked, byte[] map, int tiles, long activeDistortion) {
     }
 
-    record Recovery(byte[] cover, byte[] payload) {
+    /* package */ record Recovery(byte[] cover, byte[] payload) {
     }
 
-    record CapacityBounds(int[][] zeros, int[][] ones, int[][] either) {
-        boolean canFit(int activeRows, int threshold, int requiredBits, int requiredOnes) {
+    /* package */ record CapacityBounds(int[][] zeros, int[][] ones, int[][] either) {
+        /* package */ boolean canFit(int activeRows, int threshold, int requiredBits, int requiredOnes) {
             return requiredBits <= either[threshold][activeRows]
                     && requiredOnes <= ones[threshold][activeRows]
                     && requiredBits - requiredOnes <= zeros[threshold][activeRows];
         }
     }
 
-    static int predict(byte[] cover, int width, int row, int column, int predictor) {
+    /* package */ static int predict(byte[] cover, int width, int row, int column, int predictor) {
         Neighbours neighbours = new Neighbours();
         neighbours.read(cover, width, row, column);
         return neighbours.predict(predictor);
     }
 
-    static int[] cutoffs(byte[] cover, int width, int activeHeight) {
+    /* package */ static int[] cutoffs(byte[] cover, int width, int activeHeight) {
         int[] histogram = new int[MAX_COMPLEXITY + 1];
         Neighbours neighbours = new Neighbours();
         for (int row = 1; row < activeHeight; row++) {
@@ -98,7 +98,7 @@ final class Sel32Engine {
         return thresholds;
     }
 
-    static CapacityBounds capacityBounds(byte[] cover, int width, int height, int predictor) {
+    /* package */ static CapacityBounds capacityBounds(byte[] cover, int width, int height, int predictor) {
         int thresholds = MAX_THRESHOLD + 1;
         int[][] zeros = new int[thresholds][height + 1];
         int[][] ones = new int[thresholds][height + 1];
@@ -147,7 +147,7 @@ final class Sel32Engine {
         }
     }
 
-    static Attempt attempt(byte[] cover, int width, int height, int reservedRows, int mode, int predictor,
+    /* package */ static Attempt attempt(byte[] cover, int width, int height, int reservedRows, int mode, int predictor,
                            int threshold, int tau, byte[] payload) {
         if (!validParameters(cover, width, height, reservedRows, mode, predictor, threshold, tau)) {
             throw new IllegalArgumentException("Invalid SEL-32 embedding configuration");
@@ -161,7 +161,7 @@ final class Sel32Engine {
         int streamBits = payloadBits + reservedRows * width;
         byte[] marked = cover.clone();
         byte[] flags = new byte[tileCount(width, activeHeight) * MAP_BYTES_PER_TILE];
-        Scan scan = new Scan(width, activeHeight, flags.length / MAP_BYTES_PER_TILE);
+        TileScan scan = new TileScan(width, activeHeight, flags.length / MAP_BYTES_PER_TILE);
         Neighbours neighbours = new Neighbours();
         int consumed = 0;
         long distortion = 0;
@@ -192,13 +192,14 @@ final class Sel32Engine {
         return null;
     }
 
-    static Recovery recover(byte[] marked, int width, int height, int reservedRows, int mode, int predictor,
+    // The frame parameters are also used independently by the package-level conformance tests.
+    @SuppressWarnings("PMD.ExcessiveParameterList")
+    /* package */ static Recovery recover(byte[] marked, int width, int height, int reservedRows, int mode, int predictor,
                             int threshold, int tau, int payloadLength, byte[] map, int tiles) throws IOException {
         int activeHeight = height - reservedRows;
         if (!validParameters(marked, width, height, reservedRows, mode, predictor, threshold, tau)
                 || !withinAbsoluteCapacity(width, activeHeight, reservedRows, payloadLength)
-                || tiles < 1 || tiles > tileCount(width, activeHeight) || map == null
-                || map.length != tiles * MAP_BYTES_PER_TILE) {
+                || !validMap(map, tiles, width, activeHeight)) {
             throw new IOException("Invalid SEL-32 recovery dimensions, bit count or flag plane");
         }
 
@@ -207,7 +208,7 @@ final class Sel32Engine {
         int payloadBits = payloadLength * Byte.SIZE;
         int streamBits = payloadBits + reservedRows * width;
         int consumed = 0;
-        Scan scan = new Scan(width, activeHeight, tiles);
+        TileScan scan = new TileScan(width, activeHeight, tiles);
         Neighbours neighbours = new Neighbours();
         while (scan.next()) {
             neighbours.read(cover, width, scan.row, scan.column);
@@ -223,33 +224,38 @@ final class Sel32Engine {
             boolean expanded = markedError >= -2 * threshold && markedError <= 2 * threshold + 1;
             int originalError = expanded ? Math.floorDiv(markedError, 2)
                     : markedError - Integer.signum(markedError) * (threshold + 1);
-            int sample = prediction + originalError;
-            if (!inSampleRange(sample)) {
-                throw new IOException("SEL-32 restored sample is out of range");
+            cover[offset] = restoredSample(prediction + originalError);
+            if (!expanded) {
+                continue;
             }
-            cover[offset] = (byte) sample;
-            if (expanded) {
-                restoreBit(cover, payload, width, height, consumed, payloadBits, markedError & 1);
-                consumed++;
-                if (consumed == streamBits) {
-                    int reachedTiles = scan.tile + 1;
-                    if (reachedTiles != tiles) {
-                        throw new IOException("SEL-32 payload ended before the advertised tile");
-                    }
-                    validateReplay(marked, cover, payload, map, tiles, width, height, reservedRows,
-                            mode, predictor, threshold, tau);
-                    return new Recovery(cover, payload);
+            restoreBit(cover, payload, width, height, consumed, payloadBits, markedError & 1);
+            consumed++;
+            if (consumed == streamBits) {
+                if (scan.tile + 1 != tiles) {
+                    throw new IOException("SEL-32 payload ended before the advertised tile");
                 }
+                Attempt replay = attempt(cover, width, height, reservedRows, mode, predictor, threshold, tau, payload);
+                validateReplay(marked, map, tiles, activeHeight * width, replay);
+                return new Recovery(cover, payload);
             }
         }
         throw new IOException("SEL-32 carrier ended before the required bits were recovered");
     }
 
-    private static void validateReplay(byte[] marked, byte[] cover, byte[] payload, byte[] map, int tiles,
-                                       int width, int height, int reservedRows, int mode, int predictor,
-                                       int threshold, int tau) throws IOException {
-        Attempt replay = attempt(cover, width, height, reservedRows, mode, predictor, threshold, tau, payload);
-        int activeSamples = width * (height - reservedRows);
+    private static byte restoredSample(int sample) throws IOException {
+        if (!inSampleRange(sample)) {
+            throw new IOException("SEL-32 restored sample is out of range");
+        }
+        return (byte) sample;
+    }
+
+    private static boolean validMap(byte[] map, int tiles, int width, int activeHeight) {
+        return tiles >= 1 && tiles <= tileCount(width, activeHeight) && map != null
+                && map.length == tiles * MAP_BYTES_PER_TILE;
+    }
+
+    private static void validateReplay(byte[] marked, byte[] map, int tiles, int activeSamples, Attempt replay)
+            throws IOException {
         // Check flags on excluded and post-stop positions as well as modified samples.
         if (replay == null || replay.tiles() != tiles || !Arrays.equals(map, replay.map())
                 || !Arrays.equals(marked, 0, activeSamples, replay.marked(), 0, activeSamples)) {
@@ -311,7 +317,8 @@ final class Sel32Engine {
         return (samples + TILE_SIZE - 1) / TILE_SIZE;
     }
 
-    private static final class Scan {
+    /** Traverses the causal sample positions of each active tile in order. */
+    private static final class TileScan {
         private final int width;
         private final int height;
         private final int tilesAcross;
@@ -325,14 +332,14 @@ final class Sel32Engine {
         private int right;
         private int bottom;
 
-        Scan(int width, int height, int tileLimit) {
+        /* package */ TileScan(int width, int height, int tileLimit) {
             this.width = width;
             this.height = height;
             this.tilesAcross = tilesAlong(width);
             this.tileLimit = tileLimit;
         }
 
-        boolean next() {
+        /* package */ boolean next() {
             if (tile >= 0) {
                 column++;
                 if (column < right) {
@@ -348,8 +355,8 @@ final class Sel32Engine {
             if (tile >= tileLimit) {
                 return false;
             }
-            tileLeft = (tile % tilesAcross) * TILE_SIZE;
-            tileTop = (tile / tilesAcross) * TILE_SIZE;
+            tileLeft = tile % tilesAcross * TILE_SIZE;
+            tileTop = tile / tilesAcross * TILE_SIZE;
             firstColumn = Math.max(1, tileLeft);
             right = Math.min(width, tileLeft + TILE_SIZE);
             bottom = Math.min(height, tileTop + TILE_SIZE);
@@ -358,16 +365,21 @@ final class Sel32Engine {
             return true;
         }
 
-        int sampleIndex() {
+        /* package */ int sampleIndex() {
             return row * width + column;
         }
 
-        int flagIndex() {
+        /* package */ int flagIndex() {
             return tile * TILE_SIZE * TILE_SIZE + (row - tileTop) * TILE_SIZE + column - tileLeft;
         }
     }
 
+    /** Reuses the causal prediction context of a sample without allocation per sample. */
     private static final class Neighbours {
+        private static final int GAP_STRONG = 80;
+        private static final int GAP_MEDIUM = 32;
+        private static final int GAP_WEAK = 8;
+
         private int west;
         private int north;
         private int northWest;
@@ -377,12 +389,12 @@ final class Sel32Engine {
         private int northEast;
         private int northNorthEast;
 
-        void read(byte[] samples, int width, int row, int column) {
+        /* package */ void read(byte[] samples, int width, int row, int column) {
             int westWestColumn = Math.max(0, column - 2);
             int northRow = row - 1;
             int northNorthRow = Math.max(0, row - 2);
             int eastColumn = Math.min(width - 1, column + 1);
-            int tileTop = (row / TILE_SIZE) * TILE_SIZE;
+            int tileTop = row / TILE_SIZE * TILE_SIZE;
             int tileRight = (column / TILE_SIZE + 1) * TILE_SIZE;
 
             west = samples[row * width + column - 1] & 0xFF;
@@ -397,12 +409,12 @@ final class Sel32Engine {
                     ? north : samples[northNorthRow * width + eastColumn] & 0xFF;
         }
 
-        int complexity() {
+        /* package */ int complexity() {
             return Math.abs(west - northWest) + Math.abs(northWest - north) + Math.abs(west - westWest)
                     + Math.abs(north - northNorth) + Math.abs(northWest - northWestWest);
         }
 
-        int predict(int predictor) {
+        /* package */ int predict(int predictor) {
             return switch (predictor) {
                 case 0 -> median(west, north, west + north - northWest);
                 case 1 -> (west + north) / 2;
@@ -427,23 +439,23 @@ final class Sel32Engine {
             int vertical = Math.abs(west - northWest) + Math.abs(north - northNorth)
                     + Math.abs(northEast - northNorthEast);
             int difference = vertical - horizontal;
-            if (difference > 80) {
+            if (difference > GAP_STRONG) {
                 return west;
             }
-            if (difference < -80) {
+            if (difference < -GAP_STRONG) {
                 return north;
             }
 
             // CALIC's interim values are exact quarters. Blend in that scale to floor only once.
             int quarters = 2 * (west + north) + northEast - northWest;
             int predicted;
-            if (difference > 32) {
+            if (difference > GAP_MEDIUM) {
                 predicted = Math.floorDiv(quarters + 4 * west, 8);
-            } else if (difference > 8) {
+            } else if (difference > GAP_WEAK) {
                 predicted = Math.floorDiv(3 * quarters + 4 * west, 16);
-            } else if (difference < -32) {
+            } else if (difference < -GAP_MEDIUM) {
                 predicted = Math.floorDiv(quarters + 4 * north, 8);
-            } else if (difference < -8) {
+            } else if (difference < -GAP_WEAK) {
                 predicted = Math.floorDiv(3 * quarters + 4 * north, 16);
             } else {
                 predicted = Math.floorDiv(quarters, 4);

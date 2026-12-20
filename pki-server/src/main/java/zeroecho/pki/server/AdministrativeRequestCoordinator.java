@@ -33,6 +33,7 @@
  ******************************************************************************/
 package zeroecho.pki.server;
 
+import zeroecho.pki.server.enrollment.GeneratedCsrPolicy;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -63,6 +64,8 @@ import zeroecho.pki.application.PkiSigningOperation;
  * does not start recovery. Durable records remain authoritative if an advisory
  * wakeup or audit projection is unavailable.</p>
  */
+// The realm coordinator deliberately composes the strongly typed administrative service boundaries.
+@SuppressWarnings("PMD.CouplingBetweenObjects")
 public final class AdministrativeRequestCoordinator implements AutoCloseable {
     private static final String REQUEST_UNAVAILABLE = "Request unavailable";
 
@@ -93,9 +96,10 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
     private volatile PkiServerConfiguration.Authentication authentication;
     private final java.util.concurrent.ConcurrentMap<String, ReviewReference> generatedReviews = new java.util.concurrent.ConcurrentHashMap<>();
 
+    private int scanOffset;
+
     private record ReviewReference(String requestId, Instant createdAt) {
     }
-    private int scanOffset;
 
     /**
      * Composes realm-session signing with SDK resolution left unsupported. Construction does not start the worker.
@@ -306,11 +310,11 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
     public Optional<AdministrativeRequest.State> generatedCsrOperatorReviewState(
             zeroecho.pki.server.enrollment.GeneratedCsrSubmissions.Submission submission) {
         String submissionId = submission.id();
-        var reference = generatedReviews.get(submissionId);
+        ReviewReference reference = generatedReviews.get(submissionId);
         if (reference == null) {
             return Optional.empty();
         }
-        var binding = submission.binding();
+        GeneratedCsrPolicy.Binding binding = submission.binding();
         return requestState.find(reference.requestId())
                 .filter(value -> generatedSubmissionId(value).filter(submissionId::equals).isPresent())
                 .filter(value -> value.scope().authorityId().filter(binding.target().authorityId()::equals).isPresent()
@@ -329,7 +333,7 @@ public final class AdministrativeRequestCoordinator implements AutoCloseable {
 
     private void indexGeneratedReview(AdministrativeRequest value) {
         generatedSubmissionId(value).ifPresent(submissionId -> {
-            var reference = new ReviewReference(value.requestId(), value.createdAt());
+            ReviewReference reference = new ReviewReference(value.requestId(), value.createdAt());
             generatedReviews.merge(submissionId, reference, (previous, current) -> {
                 int time = previous.createdAt().compareTo(current.createdAt());
                 return time > 0 || time == 0 && previous.requestId().compareTo(current.requestId()) > 0

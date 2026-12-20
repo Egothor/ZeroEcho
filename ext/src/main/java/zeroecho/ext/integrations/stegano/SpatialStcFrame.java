@@ -40,24 +40,24 @@ import java.util.zip.CRC32;
 
 /** Framing for the ZeroEcho spatial STC sample-preserving channel. */
 final class SpatialStcFrame {
-    static final int HEADER_BYTES = 16;
-    static final int MAX_PAYLOAD_BYTES = 16 * 1024;
+    /* package */ static final int HEADER_BYTES = 16;
+    /* package */ static final int MAX_PAYLOAD_BYTES = 16 * 1024;
     private static final int MAGIC = 0x5A535443;
     private static final int VERSION = 0x01000000;
 
     private SpatialStcFrame() {}
 
-    static int capacity(int pixels) {
+    /* package */ static int capacity(int pixels) {
         return Math.min(MAX_PAYLOAD_BYTES, pixels / SpatialStcEngine.COLUMNS / Byte.SIZE - HEADER_BYTES);
     }
 
-    static byte[] encode(byte[] payload) {
+    /* package */ static byte[] encode(byte[] payload) {
         return ByteBuffer.allocate(HEADER_BYTES + payload.length)
                 .putInt(MAGIC).putInt(VERSION).putInt(payload.length)
                 .putInt(checksum(payload, 0, payload.length)).put(payload).array();
     }
 
-    static byte[] extract(byte[] green, int[] order) throws IOException {
+    /* package */ static byte[] extract(byte[] green, int... order) throws IOException {
         ByteBuffer fields = ByteBuffer.wrap(SpatialStcEngine.read(green, order, HEADER_BYTES));
         if (fields.getInt() != MAGIC || fields.getInt() != VERSION) {
             throw new IOException("Missing supported spatial STC frame");

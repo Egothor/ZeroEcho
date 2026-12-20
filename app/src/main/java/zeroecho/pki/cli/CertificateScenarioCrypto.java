@@ -90,6 +90,8 @@ import zeroecho.sdk.util.BouncyCastleActivator;
  * Generated private keys are unencrypted PKCS#8 DER in an owner-only directory.
  * It is a recipe companion and local issuer-chain verifier, outside the general PKI operation catalog.
  */
+// Independent scenario recipe operations share this command boundary and its bounded input handling.
+@SuppressWarnings("PMD.CyclomaticComplexity")
 public final class CertificateScenarioCrypto {
     private static final String P384 = "p384";
     private static final String RSA4096 = "rsa4096";

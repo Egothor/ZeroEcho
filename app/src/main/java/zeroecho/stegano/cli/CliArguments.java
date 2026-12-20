@@ -39,26 +39,31 @@ import java.util.Map;
 
 /** Parser for the fixed, dependency-free command grammar. */
 record CliArguments(Command command, Map<String, String> options, Command helpFor) {
-    enum Command {
-        LIST("list", "", List.of(), List.of(), "--json"),
-        INFO("info", "--method ID", List.of("--method"), List.of(), "--json"),
+    private static final String JSON = "--json";
+    private static final String CARRIER = "--carrier";
+    private static final String STDIO = "-";
+
+    /** Supported commands and their option grammar. */
+    /* default */ enum Command {
+        LIST("list", "", List.of(), List.of(), JSON),
+        INFO("info", "--method ID", List.of("--method"), List.of(), JSON),
         EMBED("embed", "--method ID --carrier PATH --payload PATH --output PATH",
-                List.of("--method", "--carrier", "--payload", "--output"), List.of(), "--force"),
+                List.of("--method", CARRIER, "--payload", "--output"), List.of(), "--force"),
         EXTRACT("extract", "--method ID --carrier PATH --output PATH",
-                List.of("--method", "--carrier", "--output"), List.of(), "--force"),
-        CAPACITY("capacity", "--method ID [--carrier PATH]", List.of("--method"), List.of("--carrier"), "--json"),
-        INSPECT("inspect", "--carrier PATH", List.of("--carrier"), List.of(), "--json"),
+                List.of("--method", CARRIER, "--output"), List.of(), "--force"),
+        CAPACITY("capacity", "--method ID [--carrier PATH]", List.of("--method"), List.of(CARRIER), JSON),
+        INSPECT("inspect", "--carrier PATH", List.of(CARRIER), List.of(), JSON),
         STATISTICS("statistics", "--carrier PATH [--features LIST]",
-                List.of("--carrier"), List.of("--features"), "--json"),
-        COMPARE("compare", "--reference PATH --modified PATH", List.of("--reference", "--modified"), List.of(), "--json"),
+                List.of(CARRIER), List.of("--features"), JSON),
+        COMPARE("compare", "--reference PATH --modified PATH", List.of("--reference", "--modified"), List.of(), JSON),
         HELP("help", "[COMMAND]", List.of(), List.of(), ""),
         VERSION("version", "", List.of(), List.of(), "");
 
-        final String name;
-        final String usage;
-        final List<String> required;
-        final List<String> optional;
-        final String flag;
+        /* default */ final String name;
+        /* default */ final String usage;
+        /* default */ final List<String> required;
+        /* default */ final List<String> optional;
+        /* default */ final String flag;
 
         Command(String name, String usage, List<String> required, List<String> optional, String flag) {
             this.name = name;
@@ -68,7 +73,7 @@ record CliArguments(Command command, Map<String, String> options, Command helpFo
             this.flag = flag;
         }
 
-        static Command named(String name) throws SteganoCli.Failure {
+        /* default */ static Command named(String name) throws SteganoCli.Failure {
             for (Command command : values()) {
                 if (command.name.equals(name)) {
                     return command;
@@ -78,7 +83,7 @@ record CliArguments(Command command, Map<String, String> options, Command helpFo
         }
     }
 
-    static CliArguments parse(String[] args) throws SteganoCli.Failure {
+    /* default */ static CliArguments parse(String... args) throws SteganoCli.Failure {
         if (args.length == 0 || (args.length == 1 && isHelp(args[0]))) {
             return new CliArguments(Command.HELP, Map.of(), null);
         }
@@ -93,39 +98,52 @@ record CliArguments(Command command, Map<String, String> options, Command helpFo
                 || java.util.Arrays.stream(args).skip(1).anyMatch(CliArguments::isHelp)) {
             return new CliArguments(Command.HELP, Map.of(), command);
         }
+        Map<String, String> options = parseOptions(command, args);
+        validateInputs(command, options);
+        return new CliArguments(command, Map.copyOf(options), null);
+    }
+
+    private static Map<String, String> parseOptions(Command command, String... args) throws SteganoCli.Failure {
         Map<String, String> options = new LinkedHashMap<>();
-        for (int i = 1; i < args.length; i++) {
-            String name = args[i];
-            if (name.equals(command.flag) && !name.isEmpty() && !options.containsKey(name)) {
+        int index = 1;
+        while (index < args.length) {
+            String name = args[index++];
+            if (!options.containsKey(name) && name.equals(command.flag) && !name.isEmpty()) {
                 options.put(name, "true");
-            } else if ((command.required.contains(name) || command.optional.contains(name))
-                    && !options.containsKey(name) && i + 1 < args.length
-                    && !args[i + 1].isEmpty() && !args[i + 1].startsWith("--")) {
-                options.put(name, args[++i]);
+            } else if (!options.containsKey(name) && acceptsValue(command, name)
+                    && index < args.length && !args[index].isEmpty() && !args[index].startsWith("--")) {
+                options.put(name, args[index++]);
             } else {
                 throw new SteganoCli.Failure(2, "Unexpected, duplicate or incomplete option. Run help " + command.name + ".");
             }
         }
+        return options;
+    }
+
+    private static boolean acceptsValue(Command command, String name) {
+        return command.required.contains(name) || command.optional.contains(name);
+    }
+
+    private static void validateInputs(Command command, Map<String, String> options) throws SteganoCli.Failure {
         if (!options.keySet().containsAll(command.required)) {
             throw new SteganoCli.Failure(2, "A required option is missing. Run help " + command.name + ".");
         }
         int standardInputs = 0;
-        for (String name : List.of("--carrier", "--payload", "--reference", "--modified")) {
-            if ("-".equals(options.get(name))) {
+        for (String name : List.of(CARRIER, "--payload", "--reference", "--modified")) {
+            if (STDIO.equals(options.get(name))) {
                 standardInputs++;
             }
         }
-        if (standardInputs > 1 || ("-".equals(options.get("--output")) && options.containsKey("--force"))) {
+        if (standardInputs > 1 || (STDIO.equals(options.get("--output")) && options.containsKey("--force"))) {
             throw new SteganoCli.Failure(2, "Use at most one standard input and use --force only with a file output.");
         }
-        return new CliArguments(command, Map.copyOf(options), null);
     }
 
-    String value(String option) {
+    /* default */ String value(String option) {
         return options.get(option);
     }
 
-    boolean has(String flag) {
+    /* default */ boolean has(String flag) {
         return options.containsKey(flag);
     }
 

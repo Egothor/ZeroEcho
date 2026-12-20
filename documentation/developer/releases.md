@@ -59,15 +59,16 @@ GitHub release notes with the compatibility impact and required upgrade actions.
 
 ## Publish container images
 
-The `Publish container images` workflow builds the two production `runtime`
+The `Publish container images` workflow builds the three production `runtime`
 targets (`linux/amd64`) and publishes them to:
 
 - `ghcr.io/egothor/zeroecho-pki-server`
 - `ghcr.io/egothor/zeroecho-pki-nginx`
+- `ghcr.io/egothor/zeroecho-pki-cli`
 
 Initially, run the workflow manually from the repository's **Actions → Publish
 container images → Run workflow** screen. Select the source branch or tag and
-enter `x.y.z` in the optional `version` field to publish that version of both
+enter `x.y.z` in the optional `version` field to publish that version of all three
 images. Leave the field empty to generate a unique development-build tag.
 The authenticated GitHub CLI accepts the same input:
 
@@ -77,11 +78,12 @@ gh run list --workflow container-images.yml
 ```
 
 After selecting the run, use `gh run watch RUN_ID --exit-status` and inspect its
-summary for both image tags, digests and the source revision. Manual runs without
+summary for all three image tags, digests and the source revision. Manual runs without
 a version publish unique tags of the form `manual-<commit>-<run-id>-<attempt>`.
 Manual runs with a version use that exact numeric image tag and Java build version.
-Both images must be built successfully before publication begins. If publication
-fails partway through, confirm both package versions before advertising the pair;
+All three images must be built successfully and the PKI CLI lifecycle smoke test
+must pass before publication begins. If publication fails partway through,
+confirm all package versions before announcing the release;
 an unversioned manual retry uses a new tag. For every numeric version, a retry of the container
 job retains any already published image whose OCI revision and version match the
 publication. A conflicting existing tag or an unclassified registry failure stops
@@ -96,7 +98,7 @@ metadata and pull commands. GHCR does not provide a Docker Hub-style editable
 Markdown README field through the container push API; keep the linked installation
 guide current. The package owner should check the first publication in the
 GitHub organization Packages UI, grant this repository Actions access if needed,
-and set both packages to public if anonymous pull is intended. This is a package
+and set all three packages to public if anonymous pull is intended. This is a package
 visibility decision separate from workflow permissions.
 
 After qualifying manual publication and installation, enable the repository
@@ -108,7 +110,7 @@ gh variable set ZEROECHO_PUBLISH_RELEASE_IMAGES --body true
 
 Subsequent pushes of `release@x.y.z` run the existing release workflow. Its
 container job calls the same publishing workflow after the GitHub release job
-succeeds, and uses `x.y.z` for both image tags and the Java build version. No
+succeeds, and uses `x.y.z` for all three image tags and the Java build version. No
 moving `latest` tag is published. Unset the variable to return to manual-only
 publication:
 
@@ -118,12 +120,17 @@ gh variable delete ZEROECHO_PUBLISH_RELEASE_IMAGES
 
 Distribution users choose a matching published pair in the
 [container installation guide](../deployment/containers.md). Verify access to
-both packages and record the two immutable digests before announcing a release.
+all three packages and record their immutable digests before announcing a release.
 
 
 The workflow attaches OCI source, exact revision, product version, build time,
 binary license, vendor, image-specific description and revision-pinned
-documentation metadata. The server and nginx images each include their own
-runtime reference and binary license. The OCI source metadata links GHCR packages to the repository. The repository
-README includes a container package table linking directly to the individual
+documentation metadata. All three images include their own runtime reference
+and binary license. The OCI source metadata links GHCR packages to the repository.
+The repository README includes a container package table linking directly to the individual
 image references. The workflow summary also links to the revision-specific guides.
+
+The [PKI CLI image](../deployment/image-pki-cli.md) is published alongside the
+server and web console with the same version and revision. The container-images
+workflow executes its actual one-shot CA, CSR and certificate issuance smoke
+test before publishing any image, and verifies all three registry digests.

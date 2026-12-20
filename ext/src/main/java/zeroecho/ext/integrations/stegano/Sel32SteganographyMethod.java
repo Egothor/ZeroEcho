@@ -68,6 +68,7 @@ public final class Sel32SteganographyMethod implements SteganographyMethod {
 
     /** Creates a stateless SEL-32 method. */
     public Sel32SteganographyMethod() {
+        // Stateless service implementation.
     }
 
     /**

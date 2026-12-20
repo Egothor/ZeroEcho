@@ -43,6 +43,7 @@ import zeroecho.pki.server.schema.OperationDescriptorCatalog.TransportSemantics;
  * Reviewed request semantics and presentation for every canonical operation.
  */
 final class OperationPresentationDefinitions {
+    private static final String BOOLEAN_TYPE = "boolean";
     private static final String CONFIGURATION = "configuration";
     private static final String KEY = "key";
     private static final String JSON = "json";
@@ -56,7 +57,7 @@ final class OperationPresentationDefinitions {
     private static final String TEXT_PROFILES = "profiles";
     private static final Map<String, FieldSemantics> PROFILE_AUTHORING_FIELDS = Map.of(
             "document", new FieldSemantics("base64", "", false, false, false, "", "Certificate profile document.", ""),
-            "derivePolicyCommitment", new FieldSemantics("boolean", "", false, true, false, "", "", ""));
+            "derivePolicyCommitment", new FieldSemantics(BOOLEAN_TYPE, "", false, true, false, "", "", ""));
     private static final String TEXT_REALM = "realm";
     private static final String TEXT_LIMIT = "limit";
     private static final String TEXT_INTEGER = "integer";
@@ -358,7 +359,7 @@ final class OperationPresentationDefinitions {
                                 Map.entry(TEXT_FORMAT_ID, new FieldSemantics(TEXT_ENUM, "", false, false, false, "", "", "")),
                                 Map.entry("interval", new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "ISO-8601 duration (e.g. PT4H).", "")),
                                 Map.entry("graceSeconds", new FieldSemantics(TEXT_INTEGER, "", false, false, false, "", "", "")),
-                                Map.entry("enabled", new FieldSemantics("boolean", "", false, false, false, "", "", "")),
+                                Map.entry("enabled", new FieldSemantics(BOOLEAN_TYPE, "", false, false, false, "", "", "")),
                                 Map.entry("targetType", new FieldSemantics(TEXT_ENUM, "", false, false, false, "", "", "")),
                                 Map.entry("targetId", new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "", ""))
                         ))),
@@ -424,7 +425,7 @@ final class OperationPresentationDefinitions {
                                 Map.entry(TEXT_PRINCIPAL_ID, new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "", "")),
                                 Map.entry("type", new FieldSemantics(TEXT_ENUM, "", false, false, false, "", "", "")),
                                 Map.entry("displayName", new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "", "")),
-                                Map.entry("enabled", new FieldSemantics("boolean", "", false, false, false, "", "", ""))
+                                Map.entry("enabled", new FieldSemantics(BOOLEAN_TYPE, "", false, false, false, "", "", ""))
                         ))),
                 new Presentation("security.principal.inspect", "Inspect principal", "Show one security principal.", "principals",
                         new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
@@ -657,7 +658,7 @@ final class OperationPresentationDefinitions {
                                 Map.entry("challengeTypes", new FieldSemantics("enumSet", "", false, false, false, "", "", "")),
                                 Map.entry("challengeProviderIds", new FieldSemantics("stringSet", "challengeProvider", false, false, false, "", "", "")),
                                 Map.entry("eabProviderId", new FieldSemantics(TEXT_TEXT, "eabProvider", false, false, false, "", "", "")),
-                                Map.entry("eabRequired", new FieldSemantics("boolean", "", false, false, false, "", "", ""))
+                                Map.entry("eabRequired", new FieldSemantics(BOOLEAN_TYPE, "", false, false, false, "", "", ""))
                         ))),
                 new Presentation("acme.directory.inspect", "Inspect ACME directory", "Show one ACME directory.", TEXT_ACME,
                         new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
@@ -814,7 +815,7 @@ final class OperationPresentationDefinitions {
                                 Map.entry("certificateProfileId", new FieldSemantics(TEXT_TEXT, TEXT_PROFILE, false, false, false, "", "Certificate profile applied to issued credentials.", "")),
                                 Map.entry("subjectDnPattern", new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "Regex the requested Subject DN must match (omit = unconstrained).", "")),
                                 Map.entry("sdkProfile", new FieldSemantics("enum", "", false, false, false, "", "Opt in to zeroecho-hybrid-sdk-v1; omission disables SDK enrollment.", "")),
-                                Map.entry("requireApproval", new FieldSemantics("boolean", "", false, false, false, "", "Require out-of-band approval before issuance.", ""))
+                                Map.entry("requireApproval", new FieldSemantics(BOOLEAN_TYPE, "", false, false, false, "", "Require out-of-band approval before issuance.", ""))
                         ))),
                 new Presentation("enrollment.profile.update", "Update enrollment profile", "Replace all mutable fields of an enrollment profile.", TEXT_ENROLLMENT,
                         new TransportSemantics(TEXT_REALM, "", Map.ofEntries(
@@ -824,7 +825,7 @@ final class OperationPresentationDefinitions {
                                 Map.entry("certificateProfileId", new FieldSemantics(TEXT_TEXT, TEXT_PROFILE, false, false, false, "", "", "")),
                                 Map.entry("subjectDnPattern", new FieldSemantics(TEXT_TEXT, "", false, false, false, "", "", "")),
                                 Map.entry("sdkProfile", new FieldSemantics("enum", "", false, false, false, "", "Opt in to zeroecho-hybrid-sdk-v1; omission disables SDK enrollment.", "")),
-                                Map.entry("requireApproval", new FieldSemantics("boolean", "", false, false, false, "", "", ""))
+                                Map.entry("requireApproval", new FieldSemantics(BOOLEAN_TYPE, "", false, false, false, "", "", ""))
                         ))),
                 new Presentation("enrollment.profile.inspect", "Inspect enrollment profile", "Show one enrollment profile.", TEXT_ENROLLMENT,
                         new TransportSemantics(TEXT_REALM, "", Map.ofEntries(

@@ -41,7 +41,7 @@ package zeroecho.ext.integrations.stegano;
  */
 final class W3Parity {
     /** Number of parity bytes appended after the payload and CRC in either W3 v1 frame. */
-    static final int TRAILER_BYTES = 12;
+    /* package */ static final int TRAILER_BYTES = 12;
     private static final int LIMIT = TRAILER_BYTES / 2;
     private static final int FIELD_ORDER = 255;
     private static final int REDUCTION = 0x11d;
@@ -58,7 +58,7 @@ final class W3Parity {
      * @param information 20 or 36 bytes containing the payload followed by its CRC
      * @return a fresh array containing the unchanged information bytes followed by twelve parity bytes
      */
-    static byte[] encode(byte[] information) {
+    /* package */ static byte[] encode(byte[] information) {
         byte[] word = new byte[information.length + TRAILER_BYTES];
         int[] remainder = new int[TRAILER_BYTES];
         for (byte value : information) {
@@ -82,7 +82,7 @@ final class W3Parity {
      * @param word writable 32- or 48-byte codeword, with parity at the end
      * @return {@code true} for an undamaged or corrected codeword. On {@code false}, the input is unchanged.
      */
-    static boolean repair(byte[] word) {
+    /* package */ static boolean repair(byte[] word) {
         int[] syndromes = syndromes(word);
         if (allZero(syndromes)) {
             return true;
@@ -122,7 +122,7 @@ final class W3Parity {
         return result;
     }
 
-    private static boolean allZero(int[] values) {
+    private static boolean allZero(int... values) {
         for (int value : values) {
             if (value != 0) {
                 return false;
@@ -131,7 +131,7 @@ final class W3Parity {
         return true;
     }
 
-    private static int findLocator(int[] syndromes, int[] locator) {
+    private static int findLocator(int[] syndromes, int... locator) {
         locator[0] = 1;
         int[] previous = locator.clone();
         int degree = 0;
@@ -162,7 +162,7 @@ final class W3Parity {
         return degree;
     }
 
-    private static boolean findPositions(int length, int[] locator, int[] positions) {
+    private static boolean findPositions(int length, int[] locator, int... positions) {
         int found = 0;
         for (int position = 0; position < length; position++) {
             int inverseLocation = POWERS[FIELD_ORDER - (length - 1 - position)];
@@ -180,12 +180,12 @@ final class W3Parity {
         return false;
     }
 
-    private static int[] recoverMagnitudes(int length, int[] positions, int[] syndromes) {
+    private static int[] recoverMagnitudes(int length, int[] positions, int... syndromes) {
         int errors = positions.length;
         int[][] system = new int[errors][errors + 1];
         for (int row = 0; row < errors; row++) {
             for (int col = 0; col < errors; col++) {
-                system[row][col] = POWERS[(row * (length - 1 - positions[col])) % FIELD_ORDER];
+                system[row][col] = POWERS[row * (length - 1 - positions[col]) % FIELD_ORDER];
             }
             system[row][errors] = syndromes[row];
         }

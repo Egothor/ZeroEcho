@@ -38,11 +38,12 @@ import java.util.BitSet;
 
 /** Losslessly represents the two logical maps shared by dPVO and I-DPVO. */
 final class PvoMaps {
-    record Membership(BitSet ambiguous, BitSet certain) {}
+    private static final int AMBIGUOUS_GAP = 1;
+    /* package */ record Membership(BitSet ambiguous, BitSet certain) {}
 
     private PvoMaps() {}
 
-    static Membership membership(byte[] plane, int width, int activeRows) {
+    /* package */ static Membership membership(byte[] plane, int width, int activeRows) {
         BitSet ambiguous = new BitSet();
         BitSet certain = new BitSet();
         int slot = 0;
@@ -63,14 +64,14 @@ final class PvoMaps {
     }
 
     private static void classifyGap(int gap, int slot, BitSet ambiguous, BitSet certain) {
-        if (gap == 1) {
+        if (gap == AMBIGUOUS_GAP) {
             ambiguous.set(slot);
-        } else if (gap > 1) {
+        } else if (gap > AMBIGUOUS_GAP) {
             certain.set(slot);
         }
     }
 
-    static BitSet boundaryCandidates(byte[] plane, int width, int activeRows) {
+    /* package */ static BitSet boundaryCandidates(byte[] plane, int width, int activeRows) {
         BitSet candidates = new BitSet();
         int activeWidth = width - width % 3;
         for (int row = 0; row < activeRows; row++) {
@@ -84,25 +85,25 @@ final class PvoMaps {
         return candidates;
     }
 
-    static void packFlags(BitSet positions, BitSet values, BitSet packed, int start) {
+    /* package */ static void packFlags(BitSet positions, BitSet values, BitSet packed, int start) {
         int i = start;
         for (int position = positions.nextSetBit(0); position >= 0; position = positions.nextSetBit(position + 1)) {
             packed.set(i++, values.get(position));
         }
     }
 
-    static void unpackFlags(BitSet positions, BitSet packed, BitSet values, int start) {
+    /* package */ static void unpackFlags(BitSet positions, BitSet packed, BitSet values, int start) {
         int i = start;
         for (int position = positions.nextSetBit(0); position >= 0; position = positions.nextSetBit(position + 1)) {
             values.set(position, packed.get(i++));
         }
     }
 
-    static byte[] compress(byte[] raw) throws IOException {
+    /* package */ static byte[] compress(byte[] raw) throws IOException {
         return RdhIo.deflate(raw);
     }
 
-    static byte[] inflate(byte[] compressed, int length) throws IOException {
+    /* package */ static byte[] inflate(byte[] compressed, int length) throws IOException {
         return RdhIo.inflateExact(compressed, length);
     }
 }

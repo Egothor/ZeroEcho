@@ -72,6 +72,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
  * private stream positioned at its first byte.
  */
 public final class SpatialStcSteganographyMethod implements SteganographyMethod {
+    private static final int RGB_COMPONENTS = 3;
     private static final int MIN_AXIS = 256;
     private static final int MAX_AXIS = 1024;
     private static final StegoMetadata METADATA = new StegoMetadata("SPATIAL-STC",
@@ -79,7 +80,9 @@ public final class SpatialStcSteganographyMethod implements SteganographyMethod 
             "Embeds opaque binary data in sample-preserving RGB PNG using spatial UNIWARD costs.");
 
     /** Creates a stateless spatial STC method. */
-    public SpatialStcSteganographyMethod() {}
+    public SpatialStcSteganographyMethod() {
+        // Stateless service implementation.
+    }
 
     /**
      * Embeds opaque bytes and returns a marked RGB PNG.
@@ -169,7 +172,7 @@ public final class SpatialStcSteganographyMethod implements SteganographyMethod 
         if (carrier.pngProfileIssue != null) {
             throw unsupportedProfile(carrier.pngProfileIssue);
         }
-        if (carrier.components != 3) {
+        if (carrier.components != RGB_COMPONENTS) {
             throw unsupportedProfile("The PNG uses grayscale samples. Spatial STC requires RGB samples.");
         }
         if (!carrier.canDecode()) {
@@ -228,7 +231,7 @@ public final class SpatialStcSteganographyMethod implements SteganographyMethod 
                 .getServiceProviders(ImageWriterSpi.class, true);
         while (providers.hasNext()) {
             ImageWriterSpi provider = providers.next();
-            if (provider.getClass().getModule() == ImageWriter.class.getModule()
+            if (provider.getClass().getModule().equals(ImageWriter.class.getModule())
                     && Arrays.asList(provider.getFormatNames()).contains("PNG")) {
                 return provider.createWriterInstance();
             }

@@ -50,7 +50,7 @@ public final class UnsupportedCarrierProfileException extends IOException {
      */
     private final String diagnostic;
 
-    UnsupportedCarrierProfileException(String message, String diagnostic) {
+    /* package */ UnsupportedCarrierProfileException(String message, String diagnostic) {
         super(message);
         this.diagnostic = diagnostic;
     }

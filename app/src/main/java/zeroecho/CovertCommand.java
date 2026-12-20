@@ -110,9 +110,6 @@ import zeroecho.ext.integrations.covert.jpeg.Slot;
  * @author Leo Galambos
  */
 public final class CovertCommand {
-    private CovertCommand() {
-    }
-
     private static final Option EMBED_OPTION = Option.builder().longOpt("embed").desc("Embed a payload into a JPEG").get();
     private static final Option EXTRACT_OPTION = Option.builder().longOpt("extract").desc("Extract a payload from a JPEG").get();
     private static final Option JPEG_OPTION = Option.builder().longOpt("jpeg").hasArg().argName("input.jpg")
@@ -125,7 +122,10 @@ public final class CovertCommand {
                 .argName("slot1;slot2;...")
                 .desc("Custom EXIF slots (e.g. Exif.UserComment:4096;Exif.Custom/tag=700,ascii,64,exif:1024)").get();
 
-    static void defineOptions(Options options) {
+    private CovertCommand() {
+    }
+
+    /* default */ static void defineOptions(Options options) {
         OptionGroup modeGroup = new OptionGroup();
         modeGroup.addOption(EMBED_OPTION);
         modeGroup.addOption(EXTRACT_OPTION);
@@ -162,7 +162,7 @@ public final class CovertCommand {
         return execute(cmd);
     }
 
-    static int execute(CommandLine cmd) throws ParseException {
+    /* default */ static int execute(CommandLine cmd) throws ParseException {
         Path jpegPath = Path.of(cmd.getOptionValue("jpeg"));
 
         List<Slot> slots;

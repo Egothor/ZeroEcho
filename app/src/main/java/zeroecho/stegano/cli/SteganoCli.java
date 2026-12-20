@@ -62,6 +62,7 @@ import zeroecho.ext.integrations.stegano.UnsupportedCarrierProfileException;
 public final class SteganoCli {
     private SteganoCli() {}
 
+    /** Registered production codecs and the carrier bounds exposed in command help. */
     private enum Method {
         SEL("sel-32", new Sel32SteganographyMethod(), "Opaque 8-bit grayscale PNG", 2, 1024, 1_048_576, 8,
                 "Variable by cover", "Keep PNG dimensions and marked samples."),
@@ -74,8 +75,8 @@ public final class SteganoCli {
                 256, 1024, 1_048_576, 16, "0 to min(16384, floor(pixels / 48) - 16) bytes",
                 "Preserve PNG samples. JPEG recompression and other sample-changing transforms are outside the profile.");
 
-        final String id;
-        final SteganographyMethod codec;
+        /* default */ final String id;
+        /* default */ final SteganographyMethod codec;
         private final String carrier;
         private final int minAxis;
         private final int maxAxis;
@@ -97,7 +98,7 @@ public final class SteganoCli {
             this.channel = channel;
         }
 
-        static Method forId(String id) throws Failure {
+        /* default */ static Method forId(String id) throws Failure {
             for (Method method : values()) {
                 if (method.id.equals(id)) {
                     return method;
@@ -106,7 +107,7 @@ public final class SteganoCli {
             throw new Failure(4, "Unknown production method. Run zeroecho stegano list.");
         }
 
-        Map<String, Object> info() {
+        /* default */ Map<String, Object> info() {
             return object("method", id, "name", codec.getMetadata().fullName(), "carrier", carrier, "output", "PNG",
                     "minAxis", minAxis, "maxAxis", maxAxis, "maxPixels", maxPixels,
                     "maxEncodedBytes", maxEncodedMiB * 1024 * 1024, "payload", payload, "channel", channel);
@@ -129,6 +130,8 @@ public final class SteganoCli {
      *         6 for malformed carrier, 7 for extraction failure, or 8 for an internal failure
      * @throws NullPointerException if a diagnostic is required and {@code stderr} is null
      */
+    // The top-level CLI owns the exit-code boundary, including unexpected runtime failures.
+    @SuppressWarnings("PMD.AvoidCatchingGenericException")
     public static int run(String[] arguments, InputStream stdin, OutputStream stdout, PrintStream stderr) {
         try {
             return execute(CliArguments.parse(arguments), stdin, stdout, stderr);
@@ -232,7 +235,7 @@ public final class SteganoCli {
         if (list == null) {
             return EnumSet.allOf(Statistic.class);
         }
-        EnumSet<Statistic> selected = EnumSet.noneOf(Statistic.class);
+        Set<Statistic> selected = EnumSet.noneOf(Statistic.class);
         for (String name : list.split(",", -1)) {
             try {
                 Statistic value = Statistic.valueOf(name.toUpperCase(Locale.ROOT).replace('-', '_'));
@@ -240,7 +243,7 @@ public final class SteganoCli {
                     throw new Failure(2, "Duplicate statistics feature. Run help statistics.");
                 }
             } catch (IllegalArgumentException failure) {
-                throw new Failure(2, "Unknown statistics feature. Run help statistics.");
+                throw new Failure(2, "Unknown statistics feature. Run help statistics.", failure);
             }
         }
         return selected;
@@ -252,77 +255,12 @@ public final class SteganoCli {
         } catch (CliFiles.InputFailure failure) {
             throw failure;
         } catch (UnsupportedCarrierProfileException failure) {
-            throw new Failure(4, failure.getDiagnostic());
+            throw new Failure(4, failure.getDiagnostic(), failure);
         } catch (IOException failure) {
-            throw domainFailure(failure.getMessage(), extracting);
+            Failure classified = CarrierFailureClassifier.classify(failure.getMessage(), extracting);
+            classified.initCause(failure);
+            throw classified;
         }
-    }
-
-    // Existing codecs expose different checked messages under the same IOException contract.
-    private static Failure domainFailure(String message, boolean extracting) {
-        String detail = message == null ? "" : message.toLowerCase(Locale.ROOT);
-        if (!extracting && (detail.contains("insufficient") || detail.contains("payload exceeds")
-                || detail.contains("payload must contain") || detail.startsWith("cover cannot carry"))) {
-            String diagnostic = switch (detail) {
-                case "w3 payload must contain 16 or 32 bytes", "dwt-dct-svd payload exceeds 32 bytes" ->
-                        "W3 requires a payload of exactly 16 or 32 bytes.";
-                case "cover cannot carry a recoverable dwt-dct-svd payload" ->
-                        "W3 could not recover the payload from the marked image during embedding. Choose another cover.";
-                case "insufficient spatial stc capacity" ->
-                        "The payload exceeds this Spatial STC carrier's capacity. Run capacity to get its byte limit.";
-                case "insufficient capacity for sel-32 payload and recovery data" ->
-                        "This SEL-32 carrier has insufficient space for the payload and its recovery data.";
-                case "insufficient capacity for i-dpvo payload in three cycles" ->
-                        "The payload does not fit this I-DPVO carrier within three embedding cycles.";
-                default -> "The requested payload does not fit the selected method and carrier.";
-            };
-            return new Failure(5, diagnostic);
-        }
-        if (detail.startsWith("no png writer") || detail.startsWith("no built-in")
-                || detail.contains("reader is available") || detail.contains("writer is available")) {
-            return new Failure(8, "A required image provider is unavailable.");
-        }
-        if ((detail.contains("frame") && detail.startsWith("missing or unsupported"))
-                || detail.startsWith("missing supported spatial")
-                || detail.startsWith("no valid w3") || detail.startsWith("ambiguous w3")
-                || detail.startsWith("missing i-dpvo")) {
-            return new Failure(7, "No supported payload could be extracted.");
-        }
-        if (detail.startsWith("unsupported") || detail.startsWith("explicit jpeg icc")
-                || detail.startsWith("dwt-dct-svd requires") || detail.startsWith("image comparison requires")
-                || detail.startsWith("i-dpvo requires") || detail.contains("encoded size limit")
-                || detail.contains("encoded limit") || detail.contains("inventory limit")
-                || detail.contains("scan inspection limit")) {
-            String diagnostic = switch (detail) {
-                case "carrier exceeds the 16 mib encoded limit",
-                        "dwt-dct-svd carrier exceeds its encoded size limit" ->
-                        "The encoded carrier exceeds the 16 MiB limit.";
-                case "sel-32 png exceeds its encoded size limit", "i-dpvo png exceeds its encoded size limit" ->
-                        "The encoded PNG exceeds the 8 MiB limit.";
-                case "unsupported carrier signature" ->
-                        "The input has neither a PNG nor a JPEG signature.";
-                default -> "The carrier or operation is outside the supported profile.";
-            };
-            return new Failure(4, diagnostic);
-        }
-        if (!extracting || detail.startsWith("malformed") || detail.contains("invalid png")
-                || detail.contains("invalid jpeg") || detail.contains("png chunk")
-                || detail.startsWith("png ") || detail.startsWith("incomplete png")
-                || detail.startsWith("missing complete png") || detail.startsWith("invalid dwt-dct-svd")
-                || detail.startsWith("jpeg ") || detail.startsWith("unexpected jpeg marker")
-                || detail.startsWith("unterminated jpeg") || detail.startsWith("missing supported jpeg")) {
-            String diagnostic = switch (detail) {
-                case "invalid png signature or encoded length" ->
-                        "The input has an invalid PNG signature or is too short to contain its header.";
-                case "invalid png chunk crc" -> "The PNG contains a chunk with an invalid CRC.";
-                case "invalid jpeg image boundaries" -> "The input lacks a valid JPEG start or end marker.";
-                case "malformed spatial stc png" ->
-                        "The Spatial STC PNG has structural violations or trailing data. Run inspect to see the findings.";
-                default -> "The carrier is malformed or inconsistent.";
-            };
-            return new Failure(6, diagnostic);
-        }
-        return new Failure(7, "No supported payload could be extracted.");
     }
 
     private static void report(OutputStream stdout, boolean json, Map<String, Object> fields) throws IOException {
@@ -336,7 +274,7 @@ public final class SteganoCli {
 
     private static String help(CliArguments.Command selected) {
         if (selected == null) {
-            StringBuilder output = new StringBuilder("Usage: zeroecho stegano COMMAND [OPTIONS]\n\n");
+            StringBuilder output = new StringBuilder(160).append("Usage: zeroecho stegano COMMAND [OPTIONS]\n\n");
             for (CliArguments.Command command : CliArguments.Command.values()) {
                 output.append("  ").append(command.name).append(' ').append(command.usage);
                 if (!command.flag.isEmpty()) {
@@ -362,17 +300,29 @@ public final class SteganoCli {
         return "Usage: zeroecho stegano " + selected.name + " " + selected.usage + flag + "\n\n" + notes + "\n";
     }
 
+    /** Executes a checked image operation. */
     @FunctionalInterface
     private interface ImageOperation<T> {
+        /**
+         * Runs the operation.
+         * @return operation result
+         * @throws IOException if image processing fails
+         */
         T run() throws IOException;
     }
 
-    static final class Failure extends Exception {
+    /** A classified safe diagnostic and exit code. */
+    /* default */ static final class Failure extends Exception {
         private static final long serialVersionUID = 1L;
-        final int status;
+        /* default */ final int status;
 
-        Failure(int status, String message) {
+        /* default */ Failure(int status, String message) {
             super(message);
+            this.status = status;
+        }
+
+        /* default */ Failure(int status, String message, Throwable cause) {
+            super(message, cause);
             this.status = status;
         }
     }

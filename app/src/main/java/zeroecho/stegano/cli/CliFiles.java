@@ -49,11 +49,11 @@ final class CliFiles {
 
     private CliFiles() {}
 
-    static Path path(String argument) {
+    /* default */ static Path path(String argument) {
         return "-".equals(argument) ? null : Path.of(argument).toAbsolutePath().normalize();
     }
 
-    static InputStream open(Path path, InputStream stdin) throws IOException {
+    /* default */ static InputStream open(Path path, InputStream stdin) throws IOException {
         if (path != null && !Files.isRegularFile(path)) {
             throw new IOException("Input is not a regular file");
         }
@@ -86,7 +86,7 @@ final class CliFiles {
         };
     }
 
-    static void validateDestination(Path destination, boolean force, Path... inputs) throws IOException {
+    /* default */ static void validateDestination(Path destination, boolean force, Path... inputs) throws IOException {
         if (destination == null) {
             return;
         }
@@ -110,7 +110,7 @@ final class CliFiles {
         }
     }
 
-    static void publish(InputStream result, Path destination, boolean force, OutputStream stdout) throws IOException {
+    /* default */ static void publish(InputStream result, Path destination, boolean force, OutputStream stdout) throws IOException {
         if (destination == null) {
             copyBounded(result, stdout);
             flush(stdout);
@@ -137,26 +137,29 @@ final class CliFiles {
     private static void copyBounded(InputStream input, OutputStream output) throws IOException {
         byte[] buffer = new byte[8192];
         long written = 0;
-        for (int count; (count = input.read(buffer)) != -1;) {
+        int count = input.read(buffer);
+        while (count != -1) {
             if (count == 0 || count > MAX_OUTPUT_BYTES - written) {
                 throw new IOException("Output exceeded its bound or stopped making progress");
             }
             output.write(buffer, 0, count);
             written += count;
+            count = input.read(buffer);
         }
     }
 
-    static void flush(OutputStream output) throws IOException {
+    /* default */ static void flush(OutputStream output) throws IOException {
         output.flush();
         if (output instanceof PrintStream stream && stream.checkError()) {
             throw new IOException("Standard output write failed");
         }
     }
 
-    static final class InputFailure extends IOException {
+    /** Marks failures from the original input stream rather than the carrier codec. */
+    /* default */ static final class InputFailure extends IOException {
         private static final long serialVersionUID = 1L;
 
-        InputFailure(IOException cause) {
+        /* default */ InputFailure(IOException cause) {
             super(cause);
         }
     }

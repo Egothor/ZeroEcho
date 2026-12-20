@@ -67,14 +67,15 @@ final class JcaContentVerifier implements ContentVerifier {
     /* default */ JcaContentVerifier(PublicKey publicKey, AlgorithmIdentifier algorithm) {
         Objects.requireNonNull(publicKey, "publicKey");
         Objects.requireNonNull(algorithm, "algorithm");
+        boolean rsaPss = PKCSObjectIdentifiers.id_RSASSA_PSS.getId().equals(algorithm.oid());
+        if (rsaPss && algorithm.parameterForm() != AlgorithmIdentifier.ParameterForm.EXACT_DER) {
+            throw new IllegalArgumentException("Unsupported signature algorithm: " + algorithm.oid(),
+                    new GeneralSecurityException("RSA-PSS signature parameters are required"));
+        }
         try {
-            boolean rsaPss = PKCSObjectIdentifiers.id_RSASSA_PSS.getId().equals(algorithm.oid());
             this.signature = Signature.getInstance(rsaPss ? "RSASSA-PSS" : BcAlgorithmIdentifiers.jcaName(algorithm));
             this.signature.initVerify(publicKey);
             if (rsaPss) {
-                if (algorithm.parameterForm() != AlgorithmIdentifier.ParameterForm.EXACT_DER) {
-                    throw new GeneralSecurityException("RSA-PSS signature parameters are required");
-                }
                 AlgorithmParameters parameters = AlgorithmParameters.getInstance("RSASSA-PSS");
                 parameters.init(algorithm.parameters());
                 this.signature.setParameter(parameters.getParameterSpec(PSSParameterSpec.class));

@@ -178,7 +178,7 @@ final class BcCertificationRequest implements CertificationRequest {
     private static PublicKey privateSphincsPublicKey(SubjectPublicKeyInfo spki) throws IOException {
         byte[] nested = spki.getPublicKeyData().getOctets();
         PkixEncoding.requireCanonicalSubjectPublicKeyInfo(nested);
-        var nativeIdentifier = SubjectPublicKeyInfo.getInstance(nested).getAlgorithm();
+        org.bouncycastle.asn1.x509.AlgorithmIdentifier nativeIdentifier = SubjectPublicKeyInfo.getInstance(nested).getAlgorithm();
         if (spki.getAlgorithm().getParameters() != null || nativeIdentifier.getParameters() != null
                 || !NISTObjectIdentifiers.id_slh_dsa_shake_256s.equals(nativeIdentifier.getAlgorithm())) {
             throw new IllegalArgumentException("Invalid SPHINCS+ compatibility public key");

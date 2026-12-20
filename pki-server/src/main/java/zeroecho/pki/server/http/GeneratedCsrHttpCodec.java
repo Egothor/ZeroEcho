@@ -60,22 +60,22 @@ final class GeneratedCsrHttpCodec {
 
     private GeneratedCsrHttpCodec() { }
 
-    record Key(String role, String algorithm, String signature, Map<String, Object> parameters) { }
+    /* default */ record Key(String role, String algorithm, String signature, Map<String, Object> parameters) { }
 
     /** A well-framed request supplied an invalid X.500 subject name. */
-    static final class InvalidSubject extends IllegalArgumentException {
+    /* default */ static final class InvalidSubject extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
         private InvalidSubject() { super("Invalid generated CSR subject"); }
     }
 
     /** A subject alternative name is malformed or exceeds the supported bounds. */
-    static final class InvalidSan extends IllegalArgumentException {
+    /* default */ static final class InvalidSan extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
         private InvalidSan() { super("Invalid generated CSR alternative name"); }
     }
 
     /** The passphrase does not meet the encrypted key export requirements. */
-    static final class InvalidPassphrase extends IllegalArgumentException {
+    /* default */ static final class InvalidPassphrase extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
         private InvalidPassphrase() { super("Invalid generated CSR export passphrase"); }
     }
@@ -84,7 +84,7 @@ final class GeneratedCsrHttpCodec {
      * Parsed request with local ownership of the mutable export passphrase.
      * Its string representation must never expose the passphrase.
      */
-    record Submission(String requestId, PkiId authorityId, String profileId, String policyCommitment,
+    /* default */ record Submission(String requestId, PkiId authorityId, String profileId, String policyCommitment,
             X500Principal subject, List<GeneralName> sans, List<Key> keys, char[] passphrase) implements AutoCloseable {
         @Override public String toString() { return "GeneratedCsrSubmission"; }
 
@@ -98,7 +98,7 @@ final class GeneratedCsrHttpCodec {
      * @return validated wire values, including the caller-owned temporary export passphrase
      * @throws IllegalArgumentException if the envelope or an input value is malformed
      */
-    static Submission decode(byte[] encoded, int listenerMaximumBytes) {
+    /* default */ static Submission decode(byte[] encoded, int listenerMaximumBytes) {
         Map<String, PkiOperationValue> fields = fields(StrictJson.parse(encoded,
                 Math.min(MAXIMUM_BODY_BYTES, listenerMaximumBytes)), REQUEST_FIELDS);
         if (!(fields.get("version") instanceof PkiOperationValue.IntegerValue version) || version.value() != 1L) {
@@ -115,39 +115,49 @@ final class GeneratedCsrHttpCodec {
         try {
             subject = new X500Principal(subjectText);
         } catch (IllegalArgumentException invalid) {
-            throw new InvalidSubject();
+            throw new InvalidSubject(); // NOPMD PreserveStackTrace - Untrusted request data must not be echoed via parser causes.
         }
         List<GeneralName> sans;
         try {
             sans = list(fields.get("sans"), MAXIMUM_SANS).stream().map(GeneratedCsrHttpCodec::san).toList();
         } catch (IllegalArgumentException invalid) {
-            throw new InvalidSan();
+            throw new InvalidSan(); // NOPMD PreserveStackTrace - Untrusted request data must not be echoed via parser causes.
         }
+        List<Key> keys = keys(fields.get("keys"));
+        String passphrase = passphrase(fields.get("passphrase"));
+        return new Submission(id, authority, profile, commitment, subject, sans, keys, passphrase.toCharArray());
+    }
+
+    private static List<Key> keys(PkiOperationValue value) {
         List<Key> keys = new ArrayList<>();
         Set<String> roles = new HashSet<>();
-        for (PkiOperationValue value : list(fields.get("keys"), 2)) {
-            Key key = key(value);
+        for (PkiOperationValue item : list(value, 2)) {
+            Key key = key(item);
             if (!roles.add(key.role())) { throw invalid(); }
             keys.add(key);
         }
         if (!roles.contains("primary")) { throw invalid(); }
+        return List.copyOf(keys);
+    }
+
+    private static String passphrase(PkiOperationValue value) {
         String passphrase;
         try {
-            passphrase = text(fields.get("passphrase"), 1024);
+            passphrase = text(value, 1024);
         } catch (IllegalArgumentException invalid) {
-            throw new InvalidPassphrase();
+            throw new InvalidPassphrase(); // NOPMD PreserveStackTrace - Untrusted request data must not be echoed via parser causes.
         }
         if (passphrase.codePointCount(0, passphrase.length()) < 16
                 || passphrase.codePoints().allMatch(Character::isDigit) || passphrase.indexOf('\0') >= 0) {
             throw new InvalidPassphrase();
         }
-        return new Submission(id, authority, profile, commitment, subject, sans, List.copyOf(keys), passphrase.toCharArray());
+        return passphrase;
     }
 
     private static Key key(PkiOperationValue value) {
         Map<String, PkiOperationValue> fields = fields(value, KEY_FIELDS);
         String role = text(fields.get("role"), 16);
-        if (!role.equals("primary") && !role.equals("alternative")) { throw invalid(); }
+        if (!"primary".equals(role) && !"alternative".equals(role)) { throw invalid(); }
         if (!(fields.get("parameters") instanceof PkiOperationValue.ObjectValue parameters)
                 || parameters.fields().size() > MAXIMUM_PARAMETERS) {
             throw invalid();

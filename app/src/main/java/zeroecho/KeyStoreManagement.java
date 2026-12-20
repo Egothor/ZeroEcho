@@ -215,7 +215,7 @@ public final class KeyStoreManagement {
         return execute(cmd, unlockProvider);
     }
 
-    static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
+    /* default */ static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         ZeroEchoSession session = new ZeroEchoSession();
         KeyringUnlockProvider unlock = cmd.hasOption(KEYSTORE_PASSWORD_ENV_OPTION.getLongOpt())

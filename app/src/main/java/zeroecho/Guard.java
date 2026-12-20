@@ -115,9 +115,6 @@ import zeroecho.sdk.guard.UnlockMaterial;
 @SuppressWarnings("PMD.CyclomaticComplexity")
 public final class Guard {
 
-    private Guard() {
-    }
-
     private static final Option OPT_ENCRYPT = Option.builder("e").longOpt("encrypt").hasArg().argName("in-file")
                 .desc("Encrypt the given file").get();
     private static final Option OPT_DECRYPT = Option.builder("d").longOpt("decrypt").hasArg().argName("in-file")
@@ -175,7 +172,10 @@ public final class Guard {
     private static final Option OPT_PASSWORD = Option.builder("p").longOpt("password").hasArg().argName("password")
                 .desc("Unlock with password").get();
 
-    static void defineOptions(Options options) {
+    private Guard() {
+    }
+
+    /* default */ static void defineOptions(Options options) {
         final OptionGroup OP = new OptionGroup().addOption(OPT_ENCRYPT).addOption(OPT_DECRYPT);
         OP.setRequired(true);
         options.addOptionGroup(OP);
@@ -239,7 +239,6 @@ public final class Guard {
      * @throws IOException              if I/O fails
      * @throws GeneralSecurityException if cryptographic processing fails
      */
-    @SuppressWarnings({ "PMD.NcssCount", "PMD.CognitiveComplexity", "PMD.CyclomaticComplexity", "PMD.NPathComplexity" })
     public static int main(final String[] args, final Options options, KeyringUnlockProvider keyringUnlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         defineOptions(options);
@@ -248,7 +247,9 @@ public final class Guard {
         return execute(cmd, keyringUnlockProvider);
     }
 
-    static int execute(CommandLine cmd, KeyringUnlockProvider keyringUnlockProvider)
+    // The existing command pipeline keeps its resource and key custody within one execution scope.
+    @SuppressWarnings({ "PMD.NcssCount", "PMD.CognitiveComplexity", "PMD.NPathComplexity" })
+    /* default */ static int execute(CommandLine cmd, KeyringUnlockProvider keyringUnlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         final boolean passwordOperation = cmd.hasOption(OPT_TO_PSW) || cmd.hasOption(OPT_DECOY_PSW)
                 || cmd.hasOption(OPT_DECOY_PSW_RAND) || cmd.hasOption(OPT_PASSWORD);

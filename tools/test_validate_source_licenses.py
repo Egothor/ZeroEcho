@@ -79,9 +79,19 @@ class SourceLicenseTest(unittest.TestCase):
             self.assertIsNotNone(validate_header(name, source.replace("WITHOUT WARRANTIES", "WITH WARRANTIES"), CANONICAL))
 
     def test_source_inventory_includes_build_and_frontend(self):
-        for name in ("a.java", "a.tsx", "a.gradle", "Dockerfile", "a.sh", "a.yml"):
+        for name in ("a.java", "a.tsx", "a.gradle", "Dockerfile", "a.sh", "a.yml",
+                     "a.xml", "a.conf", "a.properties", "a.toml", "a.conf.template",
+                     ".dockerignore", ".gitattributes", ".gitignore", ".ruleset",
+                     "deploy/compose/compose-settings.example",
+                     "src/main/resources/META-INF/services/example.Provider"):
             self.assertTrue(source_path(Path(name)))
-        self.assertFalse(source_path(Path("a.png")))
+        for name in ("a.png", "a.json", ".env", ".env.local"):
+            self.assertFalse(source_path(Path(name)))
+
+    def test_xml_license_follows_declaration(self):
+        source = '<?xml version="1.0" encoding="UTF-8"?>\n<!--\n' + CANONICAL + '-->\n<ruleset/>\n'
+        self.assertIsNone(validate_header(".ruleset", source, CANONICAL))
+        self.assertIsNotNone(validate_header(".ruleset", source.replace("<ruleset/>", "", 1).replace("<!--", "<ruleset/><!--", 1), CANONICAL))
 
     def test_reviewed_foreign_notice_is_preserved_not_relicensed(self):
         source = "/* Copyright 2020 Another Author. Licensed under MIT. */\nclass Foreign {}"

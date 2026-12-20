@@ -181,7 +181,7 @@ public final class Tag { // NOPMD
         return execute(cli, unlockProvider);
     }
 
-    static int execute(CommandLine cli, KeyringUnlockProvider unlockProvider)
+    /* default */ static int execute(CommandLine cli, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         ZeroEchoSession session = new ZeroEchoSession();
         if (!has(cli, TYPE_OPT) || !has(cli, MODE_OPT) || !has(cli, ALG_OPT) || !has(cli, IN_OPT)
@@ -250,7 +250,7 @@ public final class Tag { // NOPMD
         return 0;
     }
 
-    static void defineOptions(Options opts) {
+    /* default */ static void defineOptions(Options opts) {
         opts.addOption(TYPE_OPT);
         opts.addOption(MODE_OPT);
         opts.addOption(ALG_OPT);

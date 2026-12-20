@@ -273,7 +273,6 @@ public final class Kem { // NOPMD
      * @throws IOException              if I/O fails
      * @throws GeneralSecurityException if cryptographic processing fails
      */
-    @SuppressWarnings({ "PMD.NcssCount", "PMD.CyclomaticComplexity", "PMD.NPathComplexity" })
     public static int main(String[] args, Options opts, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         defineOptions(opts);
@@ -282,7 +281,9 @@ public final class Kem { // NOPMD
         return execute(cmd, unlockProvider);
     }
 
-    static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
+    // The existing command pipeline keeps its resource and key custody within one execution scope.
+    @SuppressWarnings({ "PMD.NcssCount", "PMD.CyclomaticComplexity", "PMD.NPathComplexity" })
+    /* default */ static int execute(CommandLine cmd, KeyringUnlockProvider unlockProvider)
             throws ParseException, IOException, GeneralSecurityException {
         ZeroEchoSession session = new ZeroEchoSession();
         // Fast path: listing does not require any other arguments (keyring, mode, etc.)
@@ -428,7 +429,7 @@ public final class Kem { // NOPMD
      *
      * @return populated {@link Options}
      */
-    static Options defineOptions(Options opts) {
+    /* default */ static Options defineOptions(Options opts) {
         // Mode group (not required up-front; validated after --list-kems short-circuit)
         OptionGroup mode = new OptionGroup();
         mode.addOption(OPT_ENCRYPT);

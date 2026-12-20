@@ -1,22 +1,27 @@
 # Container installation
 
-Choose **one** installation procedure. Each procedure uses the matching GHCR image
-pair and has its own startup, verification and stop commands. A manual installation
-requires prepared TLS identities and a server configuration, followed by one-time
-offline realm initialization. The automated installer performs those steps itself.
+For local certificate issuance, scripts and CI tasks, use the independent
+[PKI CLI container](image-pki-cli.md). The remaining procedures deploy the
+long-running PKI server and its web console.
+
+## Choose one installation procedure
+
+Each of the four manual guides below contains its entire procedure, from
+host checks and version selection through browser login and restart.
+The automated Podman installer has its own complete procedure.
 
 | Method | When to use it |
 | --- | --- |
-| [Rootless Podman installer](rootless-podman.md) | Fresh installation with automatic mTLS, realm setup and user systemd services. |
-| [Rootless Podman Compose](containers-podman-compose.md) | Manage a manually configured deployment using `podman-compose`. |
-| [Docker Compose](containers-docker-compose.md) | Manage a manually configured deployment using Docker Compose, rootful or rootless. |
-| [Direct Podman commands](containers-podman.md) | Run the two images directly with rootless Podman. |
-| [Direct Docker commands](containers-docker.md) | Run the two images directly with Docker. |
-| [Kubernetes](kubernetes.md) | Deploy separately managed Kubernetes workloads. |
+| [Rootless Podman installer](rootless-podman.md) | Interactive installation with automatic mTLS, realm setup and user systemd services. |
+| [Rootless Podman Compose](containers-podman-compose.md) | Rootless Podman using `podman-compose` with private settings and bind mounts. |
+| [Docker Compose](containers-docker-compose.md) | Docker Compose, rootful or rootless, with private settings and bind mounts. |
+| [Direct Podman commands](containers-podman.md) | Run the server and console directly with rootless Podman. |
+| [Direct Docker commands](containers-docker.md) | Run the server and console directly with Docker. |
+| [Kubernetes reference manifests](kubernetes.md) | Integration blueprint for cluster operators. |
 
 ## Create your installation settings
 
-For all four manual Linux installation methods, the first step is to copy
+For all four manual Linux installation methods, the first configuration step is to copy
 `deploy/compose/compose-settings.example` from the matching source checkout
 to your private `$HOME/.config/zeroecho/compose-settings.conf` and fill it in.
 Each of the four procedures above begins with the commands to create and edit
@@ -24,7 +29,7 @@ this file. See [Create the private settings file](container-site-preparation.md#
 for the required values, password fields and host path configuration.
 The [settings template is also available on GitHub](https://github.com/Egothor/ZeroEcho/blob/main/deploy/compose/compose-settings.example).
 
-Then prepare the site and follow the selected runtime procedure.
+The selected procedure includes site preparation, ownership, initialization and startup.
 The supported baseline is a fresh empty v18 store or a verified compatible realm.
 Review [earlier-deployment boundaries](operations.md#mount-layout-and-earlier-deployments)
 before working with existing data.
@@ -32,8 +37,8 @@ before working with existing data.
 For startup failures, see [Container troubleshooting](containers-troubleshooting.md).
 
 Image-specific runtime references describe the supported mounts, variables,
-ports and identities for the [PKI server](image-pki-server.md) and
-[nginx web console](image-nginx.md). Each published image contains its own
+ports and identities for the [PKI server](image-pki-server.md),
+[nginx web console](image-nginx.md) and [standalone PKI CLI](image-pki-cli.md). Each published image contains its own
 reference at `/usr/share/doc/zeroecho/README.md`.
 
 ## The PKI server image
@@ -135,32 +140,21 @@ independently of the image.
 
 ## Automated installation with rootless Podman
 
-Follow the [rootless installer procedure](rootless-podman.md#install). From the
-matching checkout, run as your ordinary service account:
-
-```bash
-read -r -p 'Published image tag: ' TAG
-: "${TAG:?Select a published tag}"
-export ZEROECHO_PKI_SERVER_IMAGE="ghcr.io/egothor/zeroecho-pki-server:$TAG"
-export ZEROECHO_PKI_NGINX_IMAGE="ghcr.io/egothor/zeroecho-pki-nginx:$TAG"
-./deploy/rootless-pki.sh install
-```
-
-The form asks for the new data directory, host name and published address. For
-`/srv` storage, create a service-owned parent such as `/srv/zeroecho-installations`
-and choose a new child in that parent. The installer requires an absent target
-installation directory and generates TLS, settings, initial identities, profiles
-and services there. It uses Podman and user systemd directly.
+The [complete rootless installer guide](rootless-podman.md) includes the host
+requirements, matching source checkout, image selection, interactive setup,
+startup verification and browser login. Use that procedure when you want the
+installer to provision the realm and user services.
 
 ## Build from source
 
-From the repository root, build both local images with a compatible Docker or
+From the repository root, build the local images you need with a compatible Docker or
 Podman engine. Select the local image names in the environment or settings file.
 
 ```bash
 ENGINE=docker                       # or podman
 "$ENGINE" build -f deploy/pki-server/Dockerfile -t zeroecho/pki-server:latest .
 "$ENGINE" build -f deploy/nginx/Dockerfile -t zeroecho/pki-nginx:latest .
+"$ENGINE" build -f deploy/pki-cli/Dockerfile -t zeroecho/pki-cli:latest .
 ```
 
 The Dockerfiles use Java 25 and the pinned Node toolchain. `ZEROECHO_BUILD_VERSION`

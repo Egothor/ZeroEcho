@@ -33,6 +33,8 @@
  ******************************************************************************/
 package zeroecho.pki.server;
 
+import zeroecho.pki.api.hybrid.sdk.ParsedHybridSdkRequest;
+import zeroecho.pki.server.enrollment.GeneratedCsrSubmissions;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -190,9 +192,9 @@ final class AdministrativeRequestPolicy {
             AccessContext access=new AccessContext(new Principal("ADMIN_PRINCIPAL",admission.request().principalId()),
                     new Purpose(op.name()),Optional.empty(),Optional.empty());
             if (op instanceof PkiSigningOperation.IssueCredential issue && issue.requestId().value().startsWith("gcsr:")) {
-                var bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(), issue.issuerCaId(), issue.profileId());
+                GeneratedCsrSubmissions.Issuance bound = realm.generatedCsrSubmissions().requireSigningInput(issue.requestId().value(), issue.issuerCaId(), issue.profileId());
                 if (bound.hybridProof().isPresent()) {
-                    var parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
+                    ParsedHybridSdkRequest parsed = zeroecho.pki.api.hybrid.sdk.HybridSdkProofs.parse(bound.command().request().payload());
                     bound.hybridProof().orElseThrow().approval(realm.session(), access, bound.command().request(), parsed);
                 } else {
                     realm.session().semanticSigning().orElseThrow().validateEndEntity(access, bound.command().request(),

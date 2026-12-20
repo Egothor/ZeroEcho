@@ -57,9 +57,11 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
  * and from the luminance plane. The owned-buffer paths may reuse encoded
  * storage after decoding to bound the number of full-size buffers.
  */
-final class DwtDctSvdImage {
+final class DwtDctSvdImage { // NOPMD - Image framing and profile validation enforce format-dependent bounds and reject damaged input.
+    private static final int JPEG_START_SCAN = 0xDA;
+    private static final int MIN_JPEG_SEGMENT_REMAINDER = 3;
     /** Maximum encoded carrier length in bytes, independent of the decoded pixel limit. */
-    static final int MAX_FILE = 16 * 1024 * 1024;
+    /* package */ static final int MAX_FILE = 16 * 1024 * 1024;
     private static final int STRENGTH = 64;
     private static final int MIN = 256;
     private static final int MAX = 2560;
@@ -82,7 +84,7 @@ final class DwtDctSvdImage {
      * @throws IOException if the carrier is malformed or unsupported or PNG encoding fails
      * @throws IllegalArgumentException if the frame length exceeds the available tiles or is zero
      */
-    static byte[] mark(byte[] encoded, boolean[] bits) throws IOException {
+    /* package */ static byte[] mark(byte[] encoded, boolean... bits) throws IOException {
         EncodedImage marked = markOwned(new EncodedImage(encoded.clone(), encoded.length), bits);
         return Arrays.copyOf(marked.bytes(), marked.length());
     }
@@ -94,10 +96,11 @@ final class DwtDctSvdImage {
      * @return owned buffer and its valid encoded length
      * @throws IOException if the input exceeds the encoded bound, stalls or cannot be read
      */
-    static EncodedImage readOwned(InputStream source) throws IOException {
-        ImageBuffer input = new ImageBuffer();
-        RdhIo.readBounded(source, MAX_FILE, "DWT-DCT-SVD carrier exceeds its encoded size limit", input);
-        return input.image();
+    /* package */ static EncodedImage readOwned(InputStream source) throws IOException {
+        try (ImageBuffer input = new ImageBuffer()) {
+            RdhIo.readBounded(source, MAX_FILE, "DWT-DCT-SVD carrier exceeds its encoded size limit", input);
+            return input.image();
+        }
     }
 
     /**
@@ -109,7 +112,7 @@ final class DwtDctSvdImage {
      * @throws IOException if the carrier is malformed or unsupported or PNG encoding fails
      * @throws IllegalArgumentException if the frame length exceeds the available tiles or is zero
      */
-    static EncodedImage markOwned(EncodedImage encoded, boolean[] bits) throws IOException {
+    /* package */ static EncodedImage markOwned(EncodedImage encoded, boolean... bits) throws IOException {
         BufferedImage input = read(encoded.bytes(), encoded.length(), true);
         int width = input.getWidth();
         int height = input.getHeight();
@@ -117,13 +120,14 @@ final class DwtDctSvdImage {
         W3Luminance.embed(marked, width, height, bits, STRENGTH);
         BufferedImage result = restoreColors(input, marked);
         // The reader is closed and the private input bytes are no longer needed.
-        ImageBuffer encodedPng = new ImageBuffer(encoded.bytes());
-        try (MemoryCacheImageOutputStream output = new MemoryCacheImageOutputStream(encodedPng)) {
-            if (!ImageIO.write(result, "png", output)) {
-                throw new IOException("No PNG writer is available");
+        try (ImageBuffer encodedPng = new ImageBuffer(encoded.bytes())) {
+            try (MemoryCacheImageOutputStream output = new MemoryCacheImageOutputStream(encodedPng)) {
+                if (!ImageIO.write(result, "png", output)) {
+                    throw new IOException("No PNG writer is available");
+                }
             }
+            return encodedPng.image();
         }
-        return encodedPng.image();
     }
 
     /**
@@ -133,7 +137,7 @@ final class DwtDctSvdImage {
      * @return raw decisions in raster order before repetition voting
      * @throws IOException if the carrier is malformed, unsupported or cannot be decoded
      */
-    static boolean[] decisions(byte[] encoded) throws IOException {
+    /* package */ static boolean[] decisions(byte[] encoded) throws IOException {
         return decisions(read(encoded, encoded.length, false));
     }
 
@@ -144,7 +148,7 @@ final class DwtDctSvdImage {
      * @return raw decisions in raster order before repetition voting
      * @throws IOException if the carrier is malformed, unsupported or cannot be decoded
      */
-    static boolean[] decisions(EncodedImage encoded) throws IOException {
+    /* package */ static boolean[] decisions(EncodedImage encoded) throws IOException {
         return decisions(read(encoded.bytes(), encoded.length(), true));
     }
 
@@ -185,7 +189,7 @@ final class DwtDctSvdImage {
         }
     }
 
-    private static EncodedImage pngRaster(byte[] png, int encodedLength, boolean owned) throws IOException {
+    private static EncodedImage pngRaster(byte[] png, int encodedLength, boolean owned) throws IOException { // NOPMD - Image framing and profile validation enforce format-dependent bounds and reject damaged input.
         ByteBuffer fields = ByteBuffer.wrap(png, 0, encodedLength);
         if (encodedLength < 33 || fields.getInt(8) != 13 || fields.getInt(12) != IHDR) {
             throw new IOException("Invalid PNG header");
@@ -213,12 +217,12 @@ final class DwtDctSvdImage {
         int expectedBytes = (width * (colorType == 0 ? 1 : 3) + 1) * height;
         int rasterLength = PNG.length;
         CRC32 crc = new CRC32();
-        Inflater inflater = new Inflater();
         byte[] scratch = new byte[8192];
         boolean hasData = false;
         boolean afterData = false;
-        try {
-            for (int offset = PNG.length; encodedLength - offset >= CHUNK_OVERHEAD;) {
+        try (Inflater inflater = new Inflater()) {
+            int offset = PNG.length;
+            while (encodedLength - offset >= CHUNK_OVERHEAD) {
                 int length = fields.getInt(offset);
                 if (length < 0 || length > encodedLength - offset - CHUNK_OVERHEAD) {
                     throw new IOException("Invalid PNG chunk length");
@@ -259,8 +263,6 @@ final class DwtDctSvdImage {
             throw new IOException("Missing complete PNG end chunk");
         } catch (DataFormatException failure) {
             throw new IOException("Invalid PNG zlib stream", failure);
-        } finally {
-            inflater.end();
         }
     }
 
@@ -271,7 +273,8 @@ final class DwtDctSvdImage {
             System.arraycopy(png, 0, raster, 0, PNG.length);
         }
         int target = PNG.length;
-        for (int offset = PNG.length; offset < encodedLength;) {
+        int offset = PNG.length;
+        while (offset < encodedLength) {
             int chunkBytes = fields.getInt(offset) + CHUNK_OVERHEAD;
             int type = fields.getInt(offset + 4);
             if (type == IHDR || type == IDAT || type == IEND) {
@@ -283,8 +286,9 @@ final class DwtDctSvdImage {
         return raster;
     }
 
-    private static int inflatePng(Inflater inflater, byte[] scratch, int remaining)
+    private static int inflatePng(Inflater inflater, byte[] scratch, int expectedBytes)
             throws DataFormatException, IOException {
+        int remaining = expectedBytes;
         while (!inflater.finished()) {
             int count = inflater.inflate(scratch, 0, Math.min(remaining + 1, scratch.length));
             if (count > remaining) {
@@ -327,7 +331,7 @@ final class DwtDctSvdImage {
         }
     }
 
-    private static void checkJpeg(byte[] jpeg, int encodedLength) throws IOException {
+    private static void checkJpeg(byte[] jpeg, int encodedLength) throws IOException { // NOPMD - Image framing and profile validation enforce format-dependent bounds and reject damaged input.
         ByteBuffer fields = ByteBuffer.wrap(jpeg, 0, encodedLength);
         if (Short.toUnsignedInt(fields.getShort(0)) != 0xFFD8
                 || Short.toUnsignedInt(fields.getShort(encodedLength - 2)) != 0xFFD9) {
@@ -350,7 +354,7 @@ final class DwtDctSvdImage {
             if (marker == 0 || (marker >= 0xD0 && marker <= 0xD9)) {
                 throw new IOException("Unexpected JPEG marker");
             }
-            if (encodedLength - offset < 3) {
+            if (encodedLength - offset < MIN_JPEG_SEGMENT_REMAINDER) {
                 break;
             }
             int length = Short.toUnsignedInt(fields.getShort(offset));
@@ -382,7 +386,7 @@ final class DwtDctSvdImage {
                         "The JPEG contains an explicit ICC color profile (APP2).");
             }
             offset += length;
-            if (marker == 0xDA) {
+            if (marker == JPEG_START_SCAN) {
                 if (!hasFrame) {
                     throw new IOException("JPEG scan precedes its frame");
                 }
@@ -393,7 +397,8 @@ final class DwtDctSvdImage {
         throw new IOException("Missing supported JPEG frame, scan or end marker");
     }
 
-    private static int jpegScanEnd(byte[] jpeg, int offset, int encodedLength) throws IOException {
+    private static int jpegScanEnd(byte[] jpeg, int start, int encodedLength) throws IOException {
+        int offset = start;
         // Walk only marker framing. ImageIO decodes the entropy-coded samples.
         while (offset < encodedLength - 1) {
             if (jpeg[offset++] != (byte) 0xFF) {
@@ -421,9 +426,11 @@ final class DwtDctSvdImage {
             return (byte[]) source.getRaster().getDataElements(0, 0, width, height, samples);
         }
         RgbScanline row = new RgbScanline(source);
-        for (int y = 0, index = 0; y < height; y++) {
+        for (int y = 0; y < height; y++) {
             row.read(y);
-            for (int x = 0; x < width; x++, index++) {
+            int start = y * width;
+            for (int x = 0; x < width; x++) {
+                int index = start + x;
                 int rgb = row.rgb(x);
                 samples[index] = (byte) round(luma((rgb >>> 16) & 255, (rgb >>> 8) & 255, rgb & 255));
             }
@@ -441,9 +448,11 @@ final class DwtDctSvdImage {
         RgbScanline original = new RgbScanline(source);
         BufferedImage marked = original.direct ? source : new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         int[] output = original.direct ? null : new int[width];
-        for (int y = 0, index = 0; y < height; y++) {
+        for (int y = 0; y < height; y++) {
             original.read(y);
-            for (int x = 0; x < width; x++, index++) {
+            int start = y * width;
+            for (int x = 0; x < width; x++) {
+                int index = start + x;
                 int rgb = original.rgb(x);
                 int r = (rgb >>> 16) & 255;
                 int g = (rgb >>> 8) & 255;
@@ -452,9 +461,9 @@ final class DwtDctSvdImage {
                 int u = round(0.492 * (b - signal) + 128) - 128;
                 int v = round(0.877 * (r - signal) + 128) - 128;
                 int ySample = Byte.toUnsignedInt(markedLuma[index]);
-                int markedR = round(ySample + 1.13983 * v);
-                int markedG = round(ySample - 0.39465 * u - 0.5806 * v);
-                int markedB = round(ySample + 2.03211 * u);
+                int markedR = round(ySample + 1.139_83 * v);
+                int markedG = round(ySample - 0.394_65 * u - 0.5806 * v);
+                int markedB = round(ySample + 2.032_11 * u);
                 if (original.direct) {
                     original.pixels[3 * x] = markedR;
                     original.pixels[3 * x + 1] = markedG;
@@ -515,13 +524,13 @@ final class DwtDctSvdImage {
      * @param bytes operation-owned storage
      * @param length number of valid encoded bytes starting at index zero
      */
-    static record EncodedImage(byte[] bytes, int length) {
+    /* package */ record EncodedImage(byte[] bytes, int length) {
         /**
          * Opens a zero-copy view restricted to the valid encoded bytes.
          *
          * @return stream positioned at the first encoded byte, backed by this buffer
          */
-        InputStream openStream() {
+        /* package */ InputStream openStream() {
             return new ByteArrayInputStream(bytes, 0, length);
         }
     }
@@ -531,11 +540,12 @@ final class DwtDctSvdImage {
         private byte[] bytes;
         private int size;
 
-        ImageBuffer() {
+        /* package */ ImageBuffer() {
             this(new byte[8192]);
         }
 
-        ImageBuffer(byte[] available) {
+        /* package */ ImageBuffer(byte[] available) {
+            super();
             bytes = available;
         }
 
@@ -564,7 +574,7 @@ final class DwtDctSvdImage {
             }
         }
 
-        EncodedImage image() {
+        /* package */ EncodedImage image() {
             return new EncodedImage(bytes, size);
         }
     }
@@ -573,7 +583,8 @@ final class DwtDctSvdImage {
     private static final class ArrayImageInput extends ImageInputStreamImpl {
         private EncodedImage input;
 
-        ArrayImageInput(EncodedImage input) {
+        /* package */ ArrayImageInput(EncodedImage input) {
+            super();
             this.input = input;
         }
 
@@ -613,6 +624,7 @@ final class DwtDctSvdImage {
         }
     }
 
+    /** Exposes one RGB scanline without allocating a full-size color conversion buffer. */
     private static final class RgbScanline {
         private final BufferedImage source;
         private final Raster raster;
@@ -620,7 +632,7 @@ final class DwtDctSvdImage {
         private final boolean direct;
         private final int[] pixels;
 
-        RgbScanline(BufferedImage source) {
+        /* package */ RgbScanline(BufferedImage source) {
             this.source = source;
             raster = source.getRaster();
             width = source.getWidth();
@@ -629,7 +641,7 @@ final class DwtDctSvdImage {
             pixels = new int[direct ? width * 3 : width];
         }
 
-        void read(int row) {
+        /* package */ void read(int row) {
             if (direct) {
                 raster.getPixels(0, row, width, 1, pixels);
             } else {
@@ -637,7 +649,7 @@ final class DwtDctSvdImage {
             }
         }
 
-        int rgb(int x) {
+        /* package */ int rgb(int x) {
             return direct ? (pixels[3 * x] << 16) | (pixels[3 * x + 1] << 8) | pixels[3 * x + 2] : pixels[x];
         }
     }

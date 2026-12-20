@@ -53,7 +53,7 @@ import zeroecho.pkix.sign.ContentSigner;
  * protocol must verify the separate proof for each role before admitting the submission.
  */
 public final class ApplicantCertificationRequest {
-    private static final String ALTERNATIVE_SUBJECT_PUBLIC_KEY = "2.5.29.72";
+    private static final String ALT_SUBJECT_KEY_OID = "2.5.29.72"; // NOPMD AvoidUsingHardCodedIP - X.509 extension object identifier.
 
     private ApplicantCertificationRequest() {
     }
@@ -97,7 +97,7 @@ public final class ApplicantCertificationRequest {
             } catch (IOException failure) {
                 throw new IllegalArgumentException("Invalid alternative subject public key encoding", failure);
             }
-            builder.requestExtension(new CertificateExtension(ALTERNATIVE_SUBJECT_PUBLIC_KEY, false, alternateSpki));
+            builder.requestExtension(new CertificateExtension(ALT_SUBJECT_KEY_OID, false, alternateSpki));
         });
         return Pkix.parseCsr(builder.build(primarySigner).encoded());
     }

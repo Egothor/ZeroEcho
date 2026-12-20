@@ -38,14 +38,15 @@ import java.util.Random;
 
 /** Binary payload-limited syndrome-trellis coding over sample parities. */
 final class SpatialStcEngine {
-    static final int COLUMNS = 6;
+    /* package */ static final int COLUMNS = 6;
     private static final int[] MASKS = {33, 35, 39, 45, 51, 63};
     private static final int HEIGHT = 6;
+    private static final int MAX_SAMPLE = 255;
     private static final long LAYOUT_SEED = 0x5A53544301L;
 
     private SpatialStcEngine() {}
 
-    static int[] order(int pixels) {
+    /* package */ static int[] order(int pixels) {
         int[] order = new int[pixels];
         for (int i = 0; i < pixels; i++) {
             order[i] = i;
@@ -60,15 +61,15 @@ final class SpatialStcEngine {
         return order;
     }
 
-    static void embed(byte[] green, int width, int[] order, double[] costs, byte[] frame) {
+    /* package */ static void embed(byte[] green, int width, int[] order, double[] costs, byte[] frame) {
         optimize(green, width, order, costs, frame, frame.length * Byte.SIZE, MASKS, HEIGHT);
     }
 
-    static byte[] read(byte[] green, int[] order, int bytes) {
+    /* package */ static byte[] read(byte[] green, int[] order, int bytes) {
         return syndrome(green, order, bytes * Byte.SIZE, MASKS);
     }
 
-    static void optimize(byte[] green, int width, int[] order, double[] costs, byte[] message, int bits,
+    /* package */ static void optimize(byte[] green, int width, int[] order, double[] costs, byte[] message, int bits,
             int[] columns, int height) {
         int states = 1 << height;
         double[] previous = new double[states];
@@ -125,7 +126,7 @@ final class SpatialStcEngine {
         }
     }
 
-    static byte[] syndrome(byte[] green, int[] order, int bits, int[] columns) {
+    /* package */ static byte[] syndrome(byte[] green, int[] order, int bits, int... columns) {
         byte[] packed = new byte[(bits + 7) / Byte.SIZE];
         int state = 0;
         int offset = 0;
@@ -150,8 +151,8 @@ final class SpatialStcEngine {
         if (value == 0) {
             return 1;
         }
-        if (value == 255) {
-            return (byte) 254;
+        if (value == MAX_SAMPLE) {
+            return (byte) (MAX_SAMPLE - 1);
         }
         return (byte) (value + (((index / width + index % width) & 1) == 0 ? 1 : -1));
     }

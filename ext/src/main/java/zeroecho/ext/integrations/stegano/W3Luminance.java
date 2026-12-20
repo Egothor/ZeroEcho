@@ -61,12 +61,12 @@ final class W3Luminance {
      * @param step positive quantization interval in singular-value units
      * @throws IllegalArgumentException if the geometry, frame length or interval is invalid
      */
-    static void embed(byte[] samples, int width, int height, boolean[] bits, int step) {
+    /* package */ static void embed(byte[] samples, int width, int height, boolean[] bits, int step) {
         int tiles = tileCount(samples, width, height, step);
         if (bits.length == 0 || bits.length > tiles) {
             throw new IllegalArgumentException("Invalid W3 bit count");
         }
-        Tile workspace = new Tile();
+        TileWorkspace workspace = new TileWorkspace();
         int columns = width / TILE;
         for (int tile = 0; tile < tiles; tile++) {
             int offset = tile / columns * TILE * width + tile % columns * TILE;
@@ -89,9 +89,9 @@ final class W3Luminance {
      * @return one raw decision per complete tile, in raster order
      * @throws IllegalArgumentException if the geometry or interval is invalid
      */
-    static boolean[] read(byte[] samples, int width, int height, int step) {
+    /* package */ static boolean[] read(byte[] samples, int width, int height, int step) {
         boolean[] observations = new boolean[tileCount(samples, width, height, step)];
-        Tile workspace = new Tile();
+        TileWorkspace workspace = new TileWorkspace();
         int columns = width / TILE;
         for (int tile = 0; tile < observations.length; tile++) {
             int offset = tile / columns * TILE * width + tile % columns * TILE;
@@ -109,7 +109,7 @@ final class W3Luminance {
      * @return recovered frame bits in transmission order
      * @throws IllegalArgumentException if the frame length is invalid
      */
-    static boolean[] pool(boolean[] observations, int length) {
+    /* package */ static boolean[] pool(boolean[] observations, int length) {
         if (length <= 0 || length > observations.length) {
             throw new IllegalArgumentException("Invalid W3 bit count");
         }
@@ -130,7 +130,8 @@ final class W3Luminance {
         if (width < TILE || height < TILE || (long) width * height != samples.length || step <= 0) {
             throw new IllegalArgumentException("Invalid W3 luminance plane or step");
         }
-        return (width / TILE) * (height / TILE);
+        int columns = width / TILE;
+        return columns * (height / TILE);
     }
 
     private static double[] cosineBasis() {
@@ -145,7 +146,7 @@ final class W3Luminance {
     }
 
     /** Mutable workspace owned by one plane operation and reused across its tiles. */
-    private static final class Tile {
+    private static final class TileWorkspace {
         /** Bounds the work of the 4×4 symmetric eigenproblem per tile. */
         private static final int MAX_ROTATIONS = 64;
         private final double[] bands = new double[MATRIX_SIZE];
@@ -159,7 +160,7 @@ final class W3Luminance {
         private int leading;
 
         private double measure(byte[] samples, int offset, int stride) {
-            toFrequency(samples, offset, stride);
+            transformFrequency(samples, offset, stride);
             buildGramMatrix();
             findLeadingVector();
 
@@ -175,7 +176,7 @@ final class W3Luminance {
             return Math.sqrt(squared);
         }
 
-        private void toFrequency(byte[] samples, int offset, int stride) {
+        private void transformFrequency(byte[] samples, int offset, int stride) {
             for (int y = 0; y < BAND; y++) {
                 for (int x = 0; x < BAND; x++) {
                     int top = offset + 2 * y * stride + 2 * x;
@@ -256,7 +257,7 @@ final class W3Luminance {
             int qq = q * BAND + q;
             double coupling = gram[p * BAND + q];
             double difference = gram[qq] - gram[pp];
-            double tangent = (2 * coupling) / (difference + Math.copySign(Math.hypot(difference, 2 * coupling),
+            double tangent = 2 * coupling / (difference + Math.copySign(Math.hypot(difference, 2 * coupling),
                     difference));
             double cosine = 1.0 / Math.sqrt(1 + tangent * tangent);
             double sine = cosine * tangent;
@@ -286,6 +287,7 @@ final class W3Luminance {
         private void adjust(byte[] samples, int offset, int stride, double fraction) {
             // Transform the two vectors of the rank-one change back to the
             // low-pass band. Its inverse Haar coefficient is equal at all four samples.
+            double scaledFraction = 0.5 * fraction;
             for (int i = 0; i < BAND; i++) {
                 double left = 0;
                 double right = 0;
@@ -293,7 +295,7 @@ final class W3Luminance {
                     left += BASIS[k * BAND + i] * projection[k];
                     right += BASIS[k * BAND + i] * vectors[k * BAND + leading];
                 }
-                vertical[i] = left * (0.5 * fraction);
+                vertical[i] = left * scaledFraction;
                 horizontal[i] = right;
             }
             for (int y = 0; y < BAND; y++) {

@@ -185,7 +185,7 @@ final class StatefulKeySupport {
      */
     /* default */ static byte[] sign(PrivateKey key, RepeatableContent content, CancellationSignal cancellation,
             int maximumMessageBytes, int expectedLength) throws IOException, GeneralSecurityException {
-        if (remaining(key) != 1) {
+        if (remaining(key) != 1) { // NOPMD AvoidLiteralsInIfCondition - Stateful signing requires exactly one reserved leaf.
             throw new GeneralSecurityException("Expected exactly one reserved stateful signature");
         }
         Signature signer = Signature.getInstance(key instanceof LMSPrivateKey ? "LMS" : "XMSS", "BC");

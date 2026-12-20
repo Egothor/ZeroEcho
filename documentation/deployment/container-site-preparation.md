@@ -1,10 +1,11 @@
 # Create container settings and prepare the site
 
-Complete this procedure once for a **new empty realm** before following the
-selected Podman or Docker runtime recipe. The automated rootless installer has
-its own preparation procedure. For an existing initialized realm, retain the
-configuration, certificate commitments, keyring, store and passwords. See
-[recovery and upgrade](operations.md) and [troubleshooting](containers-troubleshooting.md).
+This reference explains the settings file, site preparation and recovery.
+The four [complete container installation procedures](containers.md) each
+include the mandatory preparation steps. Select one runtime guide and follow
+its sequence; use this page for detailed file and configuration information.
+Existing initialized realms retain their configuration, keyring, store and
+passwords. The automated rootless installer has its own procedure.
 
 ## 1. Create the private settings file
 
@@ -73,8 +74,9 @@ the last three blank to generate them automatically.
 | `ZEROECHO_ADMINISTRATOR_P12_PASSWORD` | Protects the initial administrator's browser identity. |
 | `ZEROECHO_APPROVER_P12_PASSWORD` | Protects the independent approver's browser identity. |
 
-Use dotenv quoting for special characters. The preparation utility reads the
-file with the same Python dotenv parser as Podman Compose. The first four
+Use distinct strong random passwords, preferably hexadecimal values. Avoid
+variable interpolation (including dollar-sign brace expressions) in passwords.
+The preparation utility reads the file using Python dotenv. The first four
 passwords are consumed by the server runtime. The last three are provisioning-only
 and are never passed into the runtime containers by the supplied Compose stack.
 Keep the settings file and private CA/browser identities owner-readable only.
@@ -84,7 +86,7 @@ Keep the settings file and private CA/browser identities owner-readable only.
 Ensure the deployment account can create or write the selected site directory.
 See [host directory ownership](#1-create-the-private-settings-file) above.
 
-Requires Python 3, `python-dotenv` (also used by Podman Compose), and OpenSSL 3.4+
+Requires Python 3.9 or later with curses and `python-dotenv` (also used by Podman Compose), and OpenSSL 3.4+
 with `pkcs12 -jdktrust`. Run as the ordinary deployment account:
 
 ```bash
@@ -118,7 +120,7 @@ a private `.zeroecho-incomplete-*` directory inside the site. The utility refuse
 keyring, artifacts or audit directories. Stop any previous deployment of the site
 before preparing it again.
 
-## 3. Generate the canonical server configuration
+## Generated configuration and files { #3-generate-the-canonical-server-configuration }
 
 The utility produces a schema-v8 configuration with actual proxy and administrator
 certificate commitments and fresh realm identifiers, using the matching source
@@ -152,7 +154,7 @@ keys outside runtime mounts and retain the correct trust anchors. The automated
 preparation utility creates a fresh private deployment CA; use operator-managed
 provisioning if existing identities must be retained.
 
-## 4. Initialize and start the selected runtime
+## Continue the selected installation procedure
 
 Site preparation creates inputs and empty persistent directories. It does not
 initialize the keyring, bootstrap principals, start the server or publish ports.

@@ -38,16 +38,16 @@ final class SpatialUniwardCost {
     private static final int TAPS = 16;
     private static final int HALO = TAPS - 1;
     private static final double[] HIGH = {
-        -0.0544158422, 0.3128715909, -0.6756307363, 0.5853546837,
-        0.0158291053, -0.2840155430, -0.0004724846, 0.1287474266,
-        0.0173693010, -0.0440882539, -0.0139810279, 0.0087460940,
-        0.0048703530, -0.0003917404, -0.0006754494, -0.0001174768
+        -0.054_415_842_2, 0.312_871_590_9, -0.675_630_736_3, 0.585_354_683_7,
+        0.015_829_105_3, -0.284_015_543_0, -0.000_472_484_6, 0.128_747_426_6,
+        0.017_369_301_0, -0.044_088_253_9, -0.013_981_027_9, 0.008_746_094_0,
+        0.004_870_353_0, -0.000_391_740_4, -0.000_675_449_4, -0.000_117_476_8
     };
     private static final double[] LOW = lowPass();
 
     private SpatialUniwardCost() {}
 
-    static double[] compute(byte[] pixels, int width, int height) {
+    /* package */ static double[] compute(byte[] pixels, int width, int height) {
         int stride = width + HALO;
         double[] lineFilter = new double[(height + 2 * HALO) * stride];
         double[] inverseResidual = new double[(height + HALO) * stride];
@@ -60,8 +60,10 @@ final class SpatialUniwardCost {
         return costs;
     }
 
+    // Share per-image scratch buffers among all three bands to bound memory usage.
+    @SuppressWarnings("PMD.ExcessiveParameterList")
     private static void addBand(byte[] pixels, int width, int height, double[] vertical, double[] horizontal,
-            int[] mirrorX, int[] mirrorY, double[] line, double[] inverse, double[] costs) {
+            int[] mirrorX, int[] mirrorY, double[] line, double[] inverse, double... costs) {
         int stride = width + HALO;
         for (int y = 0; y < height + 2 * HALO; y++) {
             int source = mirrorY[y] * width;

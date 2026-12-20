@@ -54,31 +54,11 @@ import zeroecho.sdk.util.BouncyCastleActivator;
 
 /** Selects a family and adapts positional operation names to its existing options. */
 final class CliDispatch {
-    record Result(int status, boolean legacyFooter) {}
-
-    private record Operation(String name, boolean input, boolean noArguments) {
-        String synopsis() {
-            return name + (input ? " INPUT" : "");
-        }
-    }
-
-    private record Family(String name, String alias, String description, Consumer<Options> define,
-            Handler handler, List<Operation> operations) {
-        Options options() {
-            Options options = new Options();
-            define.accept(options);
-            return options;
-        }
-
-        boolean matches(String token) {
-            return name.equals(token) || alias.equals(token) || ("--" + name).equals(token);
-        }
-    }
-
-    @FunctionalInterface
-    private interface Handler {
-        int run(CommandLine command) throws ParseException, IOException, GeneralSecurityException;
-    }
+    private static final String HELP = "help";
+    private static final String PKI = "pki";
+    private static final String STEGANO = "stegano";
+    private static final String OPTION_SEPARATOR = "--";
+    private static final String TAG = "tag";
 
     private static final List<Operation> FILE_OPERATIONS = List.of(
             new Operation("encrypt", true, false), new Operation("decrypt", true, false));
@@ -92,26 +72,61 @@ final class CliDispatch {
                 List.of(new Operation("list-kems", false, true), FILE_OPERATIONS.get(0), FILE_OPERATIONS.get(1))),
             new Family("covert", "-C", "JPEG EXIF payload channel", CovertCommand::defineOptions, CovertCommand::execute,
                 List.of(new Operation("embed", false, false), new Operation("extract", false, false))),
-            new Family("tag", "-T", "digest and signature trailers", Tag::defineOptions, command -> Tag.execute(command, KeyringUnlocks.console()),
+            new Family(TAG, "-T", "digest and signature trailers", Tag::defineOptions, command -> Tag.execute(command, KeyringUnlocks.console()),
                 List.of(new Operation("produce", false, false), new Operation("verify", false, false))));
+
+    /* default */ record Result(int status, boolean legacyFooter) {}
+
+    private record Operation(String name, boolean input, boolean noArguments) {
+        /* default */ String synopsis() {
+            return name + (input ? " INPUT" : "");
+        }
+    }
+
+    private record Family(String name, String alias, String description, Consumer<Options> define,
+            Handler handler, List<Operation> operations) {
+        /* default */ Options options() {
+            Options options = new Options();
+            define.accept(options);
+            return options;
+        }
+
+        /* default */ boolean matches(String token) {
+            return name.equals(token) || alias.equals(token) || ("--" + name).equals(token);
+        }
+    }
+
+    /** Executes a parsed family command. */
+    @FunctionalInterface
+    private interface Handler {
+        /**
+         * Runs the selected command using its parsed options.
+         * @param command parsed command options
+         * @return command exit status
+         * @throws ParseException for invalid options
+         * @throws IOException for input or output failures
+         * @throws GeneralSecurityException for cryptographic failures
+         */
+        int run(CommandLine command) throws ParseException, IOException, GeneralSecurityException;
+    }
 
     private CliDispatch() {}
 
-    static Result execute(String[] args) throws IOException {
-        if (args.length == 0 || (args.length == 1 && (helpFlag(args[0]) || "help".equals(args[0])))) {
+    /* default */ static Result execute(String... args) throws IOException {
+        if (args.length == 0 || (args.length == 1 && (helpFlag(args[0]) || HELP.equals(args[0])))) {
             rootHelp();
             return new Result(0, false);
         }
-        if ("help".equals(args[0])) {
+        if (HELP.equals(args[0])) {
             String[] path = Arrays.copyOfRange(args, 1, args.length + 1);
             path[path.length - 1] = "--help";
             return execute(path);
         }
         String[] tail = Arrays.copyOfRange(args, 1, args.length);
-        if ("pki".equals(args[0])) {
+        if (PKI.equals(args[0])) {
             return new Result(PkiCli.execute(tail, System.out), false);
         }
-        if ("stegano".equals(args[0])) {
+        if (STEGANO.equals(args[0])) {
             return new Result(SteganoCli.run(tail, System.in, System.out, System.err), false);
         }
         for (Family family : FAMILIES) {
@@ -136,6 +151,10 @@ final class CliDispatch {
             return invalid(family);
         }
         String[] translated = operation == null ? tail : translate(family, operation, tail);
+        return invoke(family, operation, translated, legacy);
+    }
+
+    private static Result invoke(Family family, Operation operation, String[] translated, boolean legacy) {
         boolean footer = legacy;
         try {
             // Validate syntax and track the output mode before any cryptographic initialization.
@@ -144,7 +163,7 @@ final class CliDispatch {
             if (!parsed.getArgList().isEmpty() || (operation != null && repeatedSelector(family, parsed))) {
                 return invalid(family);
             }
-            if (family.name().equals("tag") && "-".equals(parsed.getOptionValue("out"))) {
+            if (TAG.equals(family.name()) && "-".equals(parsed.getOptionValue("out"))) {
                 footer = false;
             }
             BouncyCastleActivator.init();
@@ -170,12 +189,12 @@ final class CliDispatch {
 
     private static boolean repeatedSelector(Family family, CommandLine parsed) {
         return Arrays.stream(parsed.getOptions()).map(Option::getLongOpt)
-                .filter(name -> family.name().equals("tag") ? "mode".equals(name) : identify(family, name) != null)
+                .filter(name -> TAG.equals(family.name()) ? "mode".equals(name) : identify(family, name) != null)
                 .count() > 1;
     }
 
-    private static String[] translate(Family family, Operation operation, String[] tail) {
-        if (!family.name().equals("tag")) {
+    private static String[] translate(Family family, Operation operation, String... tail) {
+        if (!TAG.equals(family.name())) {
             String[] translated = tail.clone();
             translated[0] = "--" + operation.name();
             return translated;
@@ -190,7 +209,7 @@ final class CliDispatch {
         return family.operations().stream().filter(operation -> operation.name().equals(name)).findFirst().orElse(null);
     }
 
-    private static Operation optionOperation(Family family, String[] tail) {
+    private static Operation optionOperation(Family family, String... tail) {
         if (tail.length == 0 || !tail[0].startsWith("-")) {
             return null;
         }
@@ -199,15 +218,15 @@ final class CliDispatch {
         if (option == null) {
             return null;
         }
-        if (family.name().equals("tag") && "mode".equals(option.getLongOpt())) {
+        if (TAG.equals(family.name()) && "mode".equals(option.getLongOpt())) {
             return identify(family, parts.length == 2 ? parts[1] : tail.length > 1 ? tail[1] : "");
         }
         return identify(family, option.getLongOpt());
     }
 
-    private static boolean hasHelp(String[] tail) {
+    private static boolean hasHelp(String... tail) {
         for (String token : tail) {
-            if ("--".equals(token)) {
+            if (OPTION_SEPARATOR.equals(token)) {
                 return false;
             }
             if (helpFlag(token)) {

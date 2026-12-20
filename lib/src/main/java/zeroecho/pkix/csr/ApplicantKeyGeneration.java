@@ -34,6 +34,7 @@
 
 package zeroecho.pkix.csr;
 
+import org.bouncycastle.asn1.ASN1Encodable;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
@@ -84,9 +85,11 @@ import zeroecho.pkix.sign.ContentSigner;
  */
 public final class ApplicantKeyGeneration {
     private static final Provider PROVIDER = new BouncyCastleProvider();
+    private static final String RSA = "RSA";
+    private static final String CHOICE = "choice";
     private static final String PARAMETERIZED_PSS = "RSA-PSS";
     private static final String PRIVATE_SPHINCS_PLUS = "SPHINCS+";
-    private static final String PRIVATE_SPHINCS_PARAMETER_SET = "SHAKE-256s";
+    private static final String PRIVATE_SPHINCS_SET = "SHAKE-256s";
     private static final List<Entry> ENTRIES = entries();
 
     private ApplicantKeyGeneration() {
@@ -121,7 +124,7 @@ public final class ApplicantKeyGeneration {
         }
 
         private boolean accepts(Object value) {
-            if ("choice".equals(kind)) {
+            if (CHOICE.equals(kind)) {
                 return value instanceof String choice && choices.contains(choice);
             }
             if (!(value instanceof Integer || value instanceof Long)) {
@@ -303,7 +306,7 @@ public final class ApplicantKeyGeneration {
             }
             return pss(algorithm);
         }
-        if ("RSA".equals(entry.capability().id()) && PKCSObjectIdentifiers.id_RSASSA_PSS.getId().equals(algorithm.oid())) {
+        if (RSA.equals(entry.capability().id()) && PKCSObjectIdentifiers.id_RSASSA_PSS.getId().equals(algorithm.oid())) {
             return pss(algorithm);
         }
         return entry.signing().stream().filter(value -> value.option().algorithm().equals(algorithm))
@@ -369,7 +372,7 @@ public final class ApplicantKeyGeneration {
          * @throws IllegalStateException if another lease is active or the handle is closed
          * @throws GeneralSecurityException if signature initialization or state advancement fails
          */
-        public synchronized ContentSigner signer() throws GeneralSecurityException {
+        public synchronized ContentSigner signer() throws GeneralSecurityException { // NOPMD AvoidSynchronizedAtMethodLevel - One monitor protects the private key and signing lease.
             requireIdle();
             Signature engine = signing.pssParameters() == null
                     ? Signature.getInstance(signing.jcaName(), PROVIDER)
@@ -379,7 +382,7 @@ public final class ApplicantKeyGeneration {
                     engine.setParameter(signing.pssParameters());
                 }
                 engine.initSign(reserve(privateKey), signingRandom);
-            } catch (GeneralSecurityException | RuntimeException failure) {
+            } catch (GeneralSecurityException | RuntimeException failure) { // NOPMD AvoidCatchingGenericException - Discard the private key on unchecked provider failure.
                 close();
                 throw failure;
             }
@@ -399,7 +402,7 @@ public final class ApplicantKeyGeneration {
          * @throws GeneralSecurityException if encryption fails or the provider's key cannot be exported
          * @throws NullPointerException if an argument is null
          */
-        public synchronized String export(char[] passphrase, SecureRandom random) throws GeneralSecurityException {
+        public synchronized String export(char[] passphrase, SecureRandom random) throws GeneralSecurityException { // NOPMD AvoidSynchronizedAtMethodLevel - Export and signing share the same monitor.
             requireIdle();
             if (!signed) {
                 throw new IllegalStateException("The generated key has no completed proof");
@@ -416,7 +419,7 @@ public final class ApplicantKeyGeneration {
          * Repeated calls are safe.
          */
         @Override
-        public synchronized void close() {
+        public synchronized void close() { // NOPMD AvoidSynchronizedAtMethodLevel - Invalidation must be atomic with lease use.
             privateKey = null;
             if (active != null) {
                 active.engine = null;
@@ -430,6 +433,7 @@ public final class ApplicantKeyGeneration {
             }
         }
 
+        /** A single-use signing lease sharing its owner’s key-state monitor. */
         private final class SigningLease implements ContentSigner {
             private Signature engine;
 
@@ -454,11 +458,11 @@ public final class ApplicantKeyGeneration {
                     @Override
                     public void write(byte[] bytes, int offset, int length) throws IOException {
                         Objects.checkFromIndexSize(offset, length, bytes.length);
-                        synchronized (KeyHandle.this) {
+                        synchronized (KeyHandle.this) { // NOPMD AvoidSynchronizedStatement - Shares the owner monitor with signing and export.
                             Signature current = requireActive();
                             try {
                                 current.update(bytes, offset, length);
-                            } catch (SignatureException | RuntimeException failure) {
+                            } catch (SignatureException | RuntimeException failure) { // NOPMD AvoidCatchingGenericException - Invalidate the handle on provider failure.
                                 closeHandle();
                                 throw new IOException("Applicant signature input failed", failure);
                             }
@@ -469,7 +473,7 @@ public final class ApplicantKeyGeneration {
 
             @Override
             public byte[] signature() {
-                synchronized (KeyHandle.this) {
+                synchronized (KeyHandle.this) { // NOPMD AvoidSynchronizedStatement - Shares the owner monitor with signing and export.
                     Signature current = requireActive();
                     try {
                         byte[] result = current.sign();
@@ -477,7 +481,7 @@ public final class ApplicantKeyGeneration {
                         engine = null;
                         active = null;
                         return result;
-                    } catch (SignatureException | RuntimeException failure) {
+                    } catch (SignatureException | RuntimeException failure) { // NOPMD AvoidCatchingGenericException - Invalidate the handle on provider failure.
                         closeHandle();
                         throw new IllegalStateException("Applicant signature failed", failure);
                     }
@@ -485,7 +489,7 @@ public final class ApplicantKeyGeneration {
             }
 
             private Signature requireActive() {
-                if (active != this || engine == null) {
+                if (active != this || engine == null) { // NOPMD CompareObjectsWithEquals - Only the identical active lease may sign.
                     throw new IllegalStateException("Applicant signature lease is no longer active");
                 }
                 return engine;
@@ -522,16 +526,16 @@ public final class ApplicantKeyGeneration {
 
     private static List<Entry> entries() {
         List<Entry> entries = new ArrayList<>();
-        entries.add(entry("RSA", "RSA", "RSA", List.of(integer("bits", 2048, 8192, 8),
+        entries.add(entry(RSA, RSA, RSA, List.of(integer("bits", 2048, 8192, 8),
                 integer("publicExponent", 3, Integer.MAX_VALUE, 2)), ApplicantKeyGeneration::rsaParameters,
                 "SHA256WITHRSA", "SHA384WITHRSA", "SHA512WITHRSA",
                 "SHA256WITHRSAANDMGF1", "SHA384WITHRSAANDMGF1", "SHA512WITHRSAANDMGF1"));
-        var pssChoice = new SignatureOption(PARAMETERIZED_PSS,
+        SignatureOption pssChoice = new SignatureOption(PARAMETERIZED_PSS,
                 AlgorithmIdentifier.absent(PKCSObjectIdentifiers.id_RSASSA_PSS.getId()));
-        entries.add(new Entry(new Capability(PARAMETERIZED_PSS, "RSA", List.of(
+        entries.add(new Entry(new Capability(PARAMETERIZED_PSS, RSA, List.of(
                 integer("bits", 2048, 8192, 8), integer("publicExponent", 3, Integer.MAX_VALUE, 2),
                 choice("hash", "SHA-256", "SHA-384", "SHA-512"), choice("mgfHash", "SHA-256", "SHA-384", "SHA-512"),
-                integer("saltLength", 0, 990, 1)), List.of(pssChoice)), "RSA",
+                integer("saltLength", 0, 990, 1)), List.of(pssChoice)), RSA,
                 ApplicantKeyGeneration::rsaParameters, List.of(new Signing(pssChoice, "RSASSA-PSS", null))));
         entries.add(entry("ECDSA", "ECDSA", "EC", List.of(choice("curve", "secp256r1", "secp384r1", "secp521r1")),
                 values -> new ECGenParameterSpec((String) values.get("curve")),
@@ -547,10 +551,10 @@ public final class ApplicantKeyGeneration {
             }
         }
         // The private binding identifies only the repository's frozen default, not every SLH-DSA set.
-        var sphincs = new SignatureOption(PRIVATE_SPHINCS_PLUS,
+        SignatureOption sphincs = new SignatureOption(PRIVATE_SPHINCS_PLUS,
                 AlgorithmIdentifier.absent(EgothorAlgorithmOids.OID_SPHINCS_PLUS_CSR_SIGNATURE));
         entries.add(new Entry(new Capability(PRIVATE_SPHINCS_PLUS, PRIVATE_SPHINCS_PLUS,
-                List.of(choice("parameterSet", PRIVATE_SPHINCS_PARAMETER_SET)), List.of(sphincs)),
+                List.of(choice("parameterSet", PRIVATE_SPHINCS_SET)), List.of(sphincs)),
                 "SLH-DSA", values -> new NamedParameterSpec("SLH-DSA-" + values.get("parameterSet")),
                 List.of(new Signing(sphincs, "SLH-DSA", null))));
         entries.add(entry("LMS", "LMS", "LMS",
@@ -569,7 +573,7 @@ public final class ApplicantKeyGeneration {
     }
 
     private static Parameter choice(String name, String... values) {
-        return new Parameter(name, "choice", List.of(values), null, null, null);
+        return new Parameter(name, CHOICE, List.of(values), null, null, null);
     }
 
     private static Entry named(String id, String family, String generator) {
@@ -584,9 +588,9 @@ public final class ApplicantKeyGeneration {
     }
 
     private static Signing signing(String name) {
-        var identifier = new DefaultSignatureAlgorithmIdentifierFinder().find(name);
+        org.bouncycastle.asn1.x509.AlgorithmIdentifier identifier = new DefaultSignatureAlgorithmIdentifierFinder().find(name);
         String oid = identifier.getAlgorithm().getId();
-        var parameters = identifier.getParameters();
+        ASN1Encodable parameters = identifier.getParameters();
         try {
             AlgorithmIdentifier algorithm = parameters == null ? AlgorithmIdentifier.absent(oid)
                     : DERNull.INSTANCE.equals(parameters) ? AlgorithmIdentifier.derNull(oid)
@@ -621,11 +625,11 @@ public final class ApplicantKeyGeneration {
 
     private static AlgorithmIdentifier parameterizedPss(Entry entry, Map<String, ?> parameters) {
         Map<String, ?> checked = checkedParameters(entry, parameters);
-        var hash = digestIdentifier((String) checked.get("hash"));
-        var maskHash = digestIdentifier((String) checked.get("mgfHash"));
-        var mask = new org.bouncycastle.asn1.x509.AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, maskHash);
-        var salt = new ASN1Integer(((Number) checked.get("saltLength")).longValue());
-        var explicit = new DERSequence(new org.bouncycastle.asn1.ASN1Encodable[] {
+        org.bouncycastle.asn1.x509.AlgorithmIdentifier hash = digestIdentifier((String) checked.get("hash"));
+        org.bouncycastle.asn1.x509.AlgorithmIdentifier maskHash = digestIdentifier((String) checked.get("mgfHash"));
+        org.bouncycastle.asn1.x509.AlgorithmIdentifier mask = new org.bouncycastle.asn1.x509.AlgorithmIdentifier(PKCSObjectIdentifiers.id_mgf1, maskHash);
+        ASN1Integer salt = new ASN1Integer(((Number) checked.get("saltLength")).longValue());
+        DERSequence explicit = new DERSequence(new ASN1Encodable[] {
             new DERTaggedObject(true, 0, hash), new DERTaggedObject(true, 1, mask), new DERTaggedObject(true, 2, salt)
         });
         try {
@@ -669,7 +673,7 @@ public final class ApplicantKeyGeneration {
 
     private static AlgorithmParameterSpec xmssParameters(Map<String, ?> parameters) {
         String[] parts = ((String) parameters.get("parameterSet")).split("_");
-        String digest = "SHA2".equals(parts[0]) ? "SHA" + parts[2] : ("256".equals(parts[2]) ? "SHAKE128" : "SHAKE256");
+        String digest = "SHA2".equals(parts[0]) ? "SHA" + parts[2] : "256".equals(parts[2]) ? "SHAKE128" : "SHAKE256";
         return new XMSSParameterSpec(Integer.parseInt(parts[1]), digest);
     }
 
@@ -692,8 +696,15 @@ public final class ApplicantKeyGeneration {
     private record Signing(SignatureOption option, String jcaName, PSSParameterSpec pssParameters) {
     }
 
+    /** Converts validated generation parameters into a provider parameter spec. */
     @FunctionalInterface
     private interface Parameters {
+        /**
+         * Creates the provider parameter specification.
+         *
+         * @param values validated capability parameters
+         * @return provider generation parameters
+         */
         AlgorithmParameterSpec create(Map<String, ?> values);
     }
 }

@@ -52,24 +52,27 @@ SOURCE_SUFFIXES = frozenset({
     ".java", ".kt", ".kts", ".groovy", ".gradle", ".ts", ".tsx", ".js",
     ".jsx", ".mjs", ".cjs", ".py", ".sh", ".bash", ".bat", ".ps1", ".css",
     ".scss", ".html", ".c", ".h", ".cpp", ".hpp", ".rs", ".go",
-    ".yaml", ".yml",
+    ".yaml", ".yml", ".xml", ".conf", ".properties", ".toml", ".template",
 })
 THIRD_PARTY = json.loads(Path(__file__).with_name("third_party_source_licenses.json").read_text())
 
 
 def source_path(path):
-    """Recognize maintained source, executable launchers and build recipes."""
+    """Return whether path names source, launchers or commentable configuration."""
     return path.suffix.lower() in SOURCE_SUFFIXES or path.name in {
-        "Dockerfile", "gradlew",
-    }
+        "Dockerfile", "gradlew", ".dockerignore", ".gitignore", ".gitattributes",
+        ".ruleset", "compose-settings.example",
+    } or (path.parent.name == "services" and path.parent.parent.name == "META-INF")
 
 
 def header_text(source):
-    """Read only a leading comment, after an optional shebang or HTML doctype."""
+    """Read the leading comment of source after an optional declaration."""
     source = source.lstrip("\ufeff")
     if source.startswith("#!"):
         source = source.partition("\n")[2]
     source = source.lstrip()
+    if source.startswith("<?xml "):
+        source = source.partition("?>")[2].lstrip()
     if source.lower().startswith("<!doctype"):
         source = source.partition(">")[2].lstrip()
     if source.startswith("/*"):

@@ -68,6 +68,7 @@ public final class IdpvoSteganographyMethod implements SteganographyMethod {
 
     /** Creates a stateless I-DPVO method. */
     public IdpvoSteganographyMethod() {
+        // Stateless service provider.
     }
 
     /**

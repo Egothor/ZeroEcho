@@ -42,7 +42,7 @@ import java.util.List;
 import java.util.zip.CRC32;
 
 /** Executes alternating dPVO cycles and manages the separate ZeroEcho PNG transport. */
-final class IdpvoCodec {
+final class IdpvoCodec { // NOPMD - The reversible cycle format requires ordered inverse-state checks and exact replay.
     private static final int MAGIC = 0x5A494450;
     private static final int VERSION = 0x01000000;
     private static final int CHUNK_TYPE = 0x69645056;
@@ -51,18 +51,18 @@ final class IdpvoCodec {
     private static final int HEADER_BYTES = 16;
     private static final int CYCLE_HEADER_BYTES = 16;
     private static final int MAX_CYCLES = 3;
-    private static final int MAX_MAP_BYTES = 262144;
+    private static final int MAX_MAP_BYTES = 262_144;
     private static final int MAX_STATE_BYTES = HEADER_BYTES + MAX_CYCLES * (CYCLE_HEADER_BYTES + MAX_MAP_BYTES);
 
-    record Marked(byte[] png, int cycles, int sideBytes, int forwardSlots, int backwardSlots) {}
-    record Recovered(byte[] image, byte[] payload) {}
+    /* package */ record Marked(byte[] png, int cycles, int sideBytes, int forwardSlots, int backwardSlots) {}
+    /* package */ record Recovered(byte[] image, byte[] payload) {}
     private record Recovery(Sel32Png.Image image, byte[] payload) {}
     private record Cycle(int bits, int ambiguousFlags, int boundaryFlags, byte[] map) {}
     private record State(int payloadBytes, List<Cycle> cycles) {}
 
     private IdpvoCodec() {}
 
-    static Marked embed(byte[] png, byte[] payload) throws IOException {
+    /* package */ static Marked embed(byte[] png, byte[] payload) throws IOException {
         Sel32Png.Image image = readImage(png);
         int width = image.width();
         int height = image.height();
@@ -81,7 +81,7 @@ final class IdpvoCodec {
             int orientedHeight = vertical ? width : height;
             byte[] oriented = vertical ? transpose(current, width, height) : current;
             int remaining = total - offset;
-            byte[] bits = new byte[Math.ceilDiv(remaining, Byte.SIZE)];
+            byte[] bits = new byte[Math.ceilDiv(remaining, Byte.SIZE)]; // NOPMD - Each independently encoded cycle owns its own buffer and state.
             copyBits(payload, offset, bits, 0, remaining);
             DpvoEngine.Encoded result = DpvoEngine.encodePrefix(oriented, orientedWidth, orientedHeight, bits, remaining);
             int consumed = Math.min(remaining, result.forwardSlots() + result.backwardSlots());
@@ -91,8 +91,8 @@ final class IdpvoCodec {
             backward += result.backwardSlots();
             current = vertical ? transpose(result.marked(), orientedWidth, orientedHeight) : result.marked();
             if (offset == total) {
-                byte[] markedImage = Sel32Png.write(new Sel32Png.Image(width, height, current));
-                byte[] side = encodeState(new State(payload.length, cycles));
+                byte[] markedImage = Sel32Png.write(new Sel32Png.Image(width, height, current)); // NOPMD - Each independently encoded cycle owns its own buffer and state.
+                byte[] side = encodeState(new State(payload.length, cycles)); // NOPMD - Each independently encoded cycle owns its own buffer and state.
                 return new Marked(insertChunk(markedImage, side), cycles.size(), side.length + CHUNK_OVERHEAD,
                         forward, backward);
             }
@@ -100,11 +100,11 @@ final class IdpvoCodec {
         throw insufficient();
     }
 
-    static byte[] extract(byte[] png) throws IOException {
+    /* package */ static byte[] extract(byte[] png) throws IOException {
         return decode(png).payload();
     }
 
-    static Recovered recover(byte[] png) throws IOException {
+    /* package */ static Recovered recover(byte[] png) throws IOException {
         Recovery recovered = decode(png);
         return new Recovered(Sel32Png.write(recovered.image()), recovered.payload());
     }
@@ -121,7 +121,7 @@ final class IdpvoCodec {
     }
 
     private static int capacityLimit(int width, int height) {
-        return 3 * (2 * (width / 3) * height + (height / 3) * width);
+        return 3 * (2 * (width / 3) * height + height / 3 * width);
     }
 
     private static Cycle cycleState(byte[] original, DpvoEngine.Encoded encoded, int width, int height, int consumed)
@@ -137,7 +137,7 @@ final class IdpvoCodec {
         return new Cycle(consumed, ambiguous, boundaries, PvoMaps.compress(packed));
     }
 
-    private static Recovery decode(byte[] png) throws IOException {
+    private static Recovery decode(byte[] png) throws IOException { // NOPMD - The reversible cycle format requires ordered inverse-state checks and exact replay.
         Sel32Png.Image image = readImage(png);
         int width = image.width();
         int height = image.height();
@@ -171,7 +171,7 @@ final class IdpvoCodec {
             if (boundaryCandidates.cardinality() != cycle.boundaryFlags()) {
                 throw new IOException("I-DPVO boundary count does not match the cycle raster");
             }
-            BitSet boundaries = new BitSet();
+            BitSet boundaries = new BitSet(); // NOPMD - Each independently encoded cycle owns its own buffer and state.
             PvoMaps.unpackFlags(boundaryCandidates, packed, boundaries, cycle.ambiguousFlags());
             DpvoEngine.restoreBoundaries(restored, boundaries);
             DpvoEngine.Encoded replay = DpvoEngine.encode(restored, orientedWidth, orientedHeight,
@@ -201,7 +201,7 @@ final class IdpvoCodec {
         return bytes.array();
     }
 
-    private static State readState(byte[] png, int width, int height) throws IOException {
+    private static State readState(byte[] png, int width, int height) throws IOException { // NOPMD - The reversible cycle format requires ordered inverse-state checks and exact replay.
         ByteBuffer bytes = findChunk(png);
         if (bytes.remaining() < HEADER_BYTES || bytes.getInt() != MAGIC || bytes.getInt() != VERSION) {
             throw new IOException("Missing or unsupported I-DPVO version");
@@ -218,7 +218,7 @@ final class IdpvoCodec {
             if (bytes.remaining() < CYCLE_HEADER_BYTES) {
                 throw new IOException("Truncated I-DPVO cycle header");
             }
-            int triples = pass % 2 == 0 ? (width / 3) * height : (height / 3) * width;
+            int triples = pass % 2 == 0 ? width / 3 * height : height / 3 * width;
             long bits = Integer.toUnsignedLong(bytes.getInt());
             long ambiguous = Integer.toUnsignedLong(bytes.getInt());
             long boundaries = Integer.toUnsignedLong(bytes.getInt());
@@ -228,7 +228,7 @@ final class IdpvoCodec {
                 throw new IOException("Invalid I-DPVO cycle lengths");
             }
             totalBits += bits;
-            byte[] compressed = new byte[(int) mapLength];
+            byte[] compressed = new byte[(int) mapLength]; // NOPMD - Each independently encoded cycle owns its own buffer and state.
             bytes.get(compressed);
             cycles.add(new Cycle((int) bits, (int) ambiguous, (int) boundaries, compressed));
         }

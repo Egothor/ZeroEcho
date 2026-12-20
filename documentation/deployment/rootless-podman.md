@@ -32,27 +32,78 @@ service health and client access afterwards.
 
 ## Install
 
-Run as the user who will own the service, **without sudo**:
+This procedure provisions a fresh installation directly with Podman and user
+systemd services. Use the same non-root service account throughout.
 
-```sh
-./deploy/rootless-pki.sh install
+First check the required tools and local user session:
+
+```bash
+for tool in git python3 openssl podman curl systemctl; do
+  command -v "$tool" >/dev/null || { echo "Missing host command: $tool" >&2; exit 1; }
+done
+python3 -c 'import curses'
+openssl version
+openssl pkcs12 -help 2>&1 | grep -- -jdktrust
+podman info
+systemctl --user list-units --no-pager
 ```
 
-To install published images from GHCR, use the matching source checkout and select
-both image references before invoking the installer:
+OpenSSL requires version 3.4 or newer with `-jdktrust` support. Verify that
+Podman reports a rootless engine. Install missing host packages with the
+host administrator before continuing.
 
-```sh
-read -r -p 'Published image tag: ' TAG
-: "${TAG:?Select a published tag}"
+### 1. Obtain the published release and choose the directory
+
+Run these commands in Bash to select the matching release checkout. If you
+already have it, enter that checkout and set `TAG` to the published version.
+
+```bash
+read -r -p 'Published image tag (e.g. 1.2.3): ' TAG
+git clone --branch "release@$TAG" https://github.com/Egothor/ZeroEcho.git
+cd ZeroEcho
+```
+
+For manually published images that have no matching release tag, clone the
+repository and select the exact source revision shown in the publication
+workflow summary. Use the published image tag as `TAG`.
+
+For private packages, authenticate before invoking the installer:
+
+```bash
+podman login ghcr.io
+```
+
+The installer pulls the selected image pair. Choose a directory which **does
+not yet exist** and reserve the actual DNS name, IPv4 bind address and
+unprivileged HTTPS port. For a loopback-only browser on the same host, use
+`localhost`, `127.0.0.1` and `8443`. For remote clients arrange DNS and firewall
+access to the selected host address and port.
+
+```bash
+BASE="$HOME/.local/share/zeroecho-pki"
+mkdir -p "$(dirname "$BASE")"
+test ! -e "$BASE" || { echo "Choose a new installation directory" >&2; exit 1; }
 export ZEROECHO_PKI_SERVER_IMAGE="ghcr.io/egothor/zeroecho-pki-server:$TAG"
 export ZEROECHO_PKI_NGINX_IMAGE="ghcr.io/egothor/zeroecho-pki-nginx:$TAG"
-./deploy/rootless-pki.sh install
 ```
 
-Both variables may also contain complete digest references. Authenticate to GHCR
-first if the packages are private. With neither variable set, the installer builds
-both images from the checkout. The installer refuses a partially selected pair.
-See [Container images](containers.md#obtain-a-matching-image-pair).
+For storage under a protected parent such as `/srv`, ask a host administrator
+to allocate a private service-owned parent (once), for example
+`/srv/zeroecho-installations`. Set `BASE=/srv/zeroecho-installations/realm1`
+to a new child in that parent. The installer creates the child itself.
+The two image variables may instead contain matching complete digest references.
+
+### 2. Run the installer and complete the form
+
+```bash
+./deploy/rootless-pki.sh install --directory "$BASE"
+```
+
+Use the form's actual final data directory as `BASE` in the following commands
+if you change it in the form. For a fresh install using local source builds,
+unset both image variables and run the same installer from the matching
+source checkout. For offline deployment with preloaded images, use one of the
+[manual container procedures](containers.md) instead of this pulling installer.
 
 Add `--hybrid-sdk` only when an administrative SDK listener is intended at fresh
 installation. It is default-disabled and is not an update option. The production
@@ -120,6 +171,30 @@ its actual mTLS health check before edge startup. The health command is supplied
 explicitly when creating the container, so it works with OCI images even when
 Podman omits Dockerfile `HEALTHCHECK` metadata. Installation also verifies the
 published edge with the real administrator certificate and CA/hostname checking.
+
+### 3. Start and verify the installed services
+
+Read the generated instructions for the actual site. If you selected start
+during installation, check service status immediately:
+
+```bash
+cat "$BASE/NEXT-STEPS.txt"
+./deploy/rootless-pki.sh status --directory "$BASE"
+```
+
+If you selected provisioning without startup, register the two generated user
+units, reload the manager and start the retained installation:
+
+```bash
+systemctl --user link "$BASE"/units/*.service
+systemctl --user daemon-reload
+./deploy/rootless-pki.sh start --directory "$BASE"
+./deploy/rootless-pki.sh status --directory "$BASE"
+```
+
+Wait for the server and edge to become healthy. The installer or start command
+checks the configured HTTPS path using an administrator identity. Use the
+printed journal commands in `NEXT-STEPS.txt` if startup fails.
 
 ## First browser login and first issuance
 

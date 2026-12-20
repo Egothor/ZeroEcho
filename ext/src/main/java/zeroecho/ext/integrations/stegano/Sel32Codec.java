@@ -53,11 +53,11 @@ final class Sel32Codec {
             .thenComparingInt(candidate -> candidate.frame().threshold())
             .thenComparingInt(Candidate::rank);
 
-    record Marked(byte[] png, int sideBytes, int reservedRows, int tiles, int mode, int predictor,
+    /* package */ record Marked(byte[] png, int sideBytes, int reservedRows, int tiles, int mode, int predictor,
                   int threshold, int tau, long distortion) {
     }
 
-    record Recovered(byte[] image, byte[] payload) {
+    /* package */ record Recovered(byte[] image, byte[] payload) {
     }
 
     private record DecodedCover(Sel32Png.Image image, byte[] payload) {
@@ -75,7 +75,7 @@ final class Sel32Codec {
     private Sel32Codec() {
     }
 
-    static Marked embed(byte[] png, byte[] payload) throws IOException {
+    /* package */ static Marked embed(byte[] png, byte[] payload) throws IOException {
         Sel32Png.Image cover = Sel32Png.read(png);
         if ((long) payload.length * Byte.SIZE > cover.pixels().length) {
             throw insufficient();
@@ -95,12 +95,12 @@ final class Sel32Codec {
                 winner.distortion());
     }
 
-    static Recovered recover(byte[] png) throws IOException {
+    /* package */ static Recovered recover(byte[] png) throws IOException {
         DecodedCover decoded = decode(png);
         return new Recovered(Sel32Png.write(decoded.image()), decoded.payload());
     }
 
-    static byte[] extract(byte[] png) throws IOException {
+    /* package */ static byte[] extract(byte[] png) throws IOException {
         return decode(png).payload();
     }
 
@@ -126,6 +126,7 @@ final class Sel32Codec {
         return current == null || ORDER.compare(candidate, current) < 0 ? candidate : current;
     }
 
+    /** Searches eligible configurations in distortion order while retaining capacity bounds. */
     private static final class Search {
         private final Sel32Png.Image cover;
         private final byte[] payload;
@@ -201,11 +202,7 @@ final class Sel32Codec {
                             if (cutoff > exhaustedThrough[threshold]) {
                                 Trial trial = trial(rows, Sel32Engine.SELECTED, predictor, threshold, cutoff, rank);
                                 candidate = trial.candidate();
-                                // Cropping removes eligible positions and extends the required bit stream.
-                                // A smaller cutoff only removes more positions. A failed side fit gives no such bound.
-                                if (trial.exhausted()) {
-                                    exhaustedThrough[threshold] = cutoff;
-                                }
+                                updateExhaustedCutoff(exhaustedThrough, threshold, cutoff, trial);
                             }
                         }
                         if (candidate != null) {
@@ -219,6 +216,14 @@ final class Sel32Codec {
                 }
             }
             return best;
+        }
+
+        private static void updateExhaustedCutoff(int[] exhaustedThrough, int threshold, int cutoff, Trial trial) {
+            // Cropping removes eligible positions and extends the required bit stream.
+            // A smaller cutoff only removes more positions. A failed side fit gives no such bound.
+            if (trial.exhausted()) {
+                exhaustedThrough[threshold] = cutoff;
+            }
         }
 
         private Sel32Engine.CapacityBounds bounds(int predictor) {

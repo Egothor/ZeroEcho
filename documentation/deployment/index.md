@@ -7,12 +7,19 @@ host prerequisites, the two container images, the data and configuration contrac
 a Kubernetes deployment, day-two operations, and the security model you must
 uphold at the edge.
 
-For a guided Linux installation, start with the
-[production deployment guide](pki-production.md) and
-[rootless installer reference](rootless-podman.md). For a disposable two-terminal
-qualification, start with the [fast-track](pki-fast-track.md). The
-[PKI exercise guide](pki-exercise.md) supplies the classical/PQC/hybrid recipes;
-the [host operator](pki-operator.md) handles reusable work.
+## Choose a deployment
+
+- [Container installation](containers.md) — a complete Linux procedure for
+  Docker, Podman, Docker Compose, Podman Compose or the automated rootless installer.
+- [PKI CLI container for scripts and CI](image-pki-cli.md) — independent,
+  one-shot CA, CSR and certificate issuance, with published image references and
+  a GitHub Actions example.
+- [Production deployment planning](pki-production.md) — selecting trust, identity
+  and operating policy before installing a persistent PKI.
+- [Kubernetes reference manifests](kubernetes.md) — cluster-operator integration.
+
+For disposable qualification, see [fast-track](pki-fast-track.md) and
+[PKI exercise recipes](pki-exercise.md).
 
 ## What you will deploy
 
@@ -82,6 +89,7 @@ by the two containers.
 | Page | What it covers |
 |---|---|
 | [Requirements](requirements.md) | Host, filesystem, and container-runtime prerequisites; POSIX guarantees the store and keyring depend on. |
+| [PKI CLI container](image-pki-cli.md) | Non-interactive local CA, CSR and certificate issuance for scripts and CI. |
 | [Container installation](containers.md) | Choose Podman, Docker or Compose and follow the complete installation procedure. |
 | [Create container settings](container-site-preparation.md) | Copy the settings template, choose host paths, configure passwords and prepare TLS identities. |
 | [Configuration](configuration.md) | The volume and environment contract: the store, keyring, artifacts, audit, config mounts, and secrets. |

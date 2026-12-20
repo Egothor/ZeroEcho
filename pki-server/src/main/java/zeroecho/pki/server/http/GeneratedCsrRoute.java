@@ -33,6 +33,10 @@
  ******************************************************************************/
 package zeroecho.pki.server.http;
 
+import zeroecho.pki.api.audit.AccessContext;
+import zeroecho.pki.api.hybrid.HybridCertificateMode;
+import zeroecho.pki.api.issuance.EndEntityIssuanceRequest;
+import zeroecho.pki.api.request.X509EnrollmentPayload;
 import com.sun.net.httpserver.HttpsExchange;
 import java.io.IOException;
 import java.net.URLDecoder;
@@ -74,9 +78,16 @@ import static zeroecho.pki.server.http.GeneratedCsrOptions.object;
 import static zeroecho.pki.server.http.GeneratedCsrOptions.text;
 
 /** Authenticated discovery and bounded immediate generation for the console CSR workflow. */
+// Independent HTTP endpoints share one authentication and request-generation custody boundary.
+@SuppressWarnings("PMD.CyclomaticComplexity")
 final class GeneratedCsrRoute {
-    static final String PATH = "/admin/v1/generated-csr";
+    /* default */ static final String PATH = "/admin/v1/generated-csr";
     private static final String OPERATION = "request.generate";
+    private static final String GET = "GET";
+    private static final String POST = "POST";
+    private static final String AUTHORITY_ID = "authorityId";
+    private static final String PROFILE_ID = "profileId";
+    private static final int MAXIMUM_QUERY_LENGTH = 1024;
     private static final int CATALOG_LIMIT = 40;
     private static final int MAXIMUM_BODY_BYTES = 48_000;
     private final ServerRealmContext realm;
@@ -85,43 +96,16 @@ final class GeneratedCsrRoute {
     private final Semaphore generationSlots = new Semaphore(1);
     private final SecureRandom random = new SecureRandom();
 
-    GeneratedCsrRoute(ServerRealmContext realm, PkiServerConfiguration configuration, Clock clock) {
+    /* default */ GeneratedCsrRoute(ServerRealmContext realm, PkiServerConfiguration configuration, Clock clock) {
         this.realm = realm;
         this.configuration = configuration;
         this.clock = clock;
     }
 
-    HttpResponses.Response respond(HttpsExchange exchange, String path, String trace,
+    /* default */ HttpResponses.Response respond(HttpsExchange exchange, String path, String trace,
             PkiServerAuthenticationResult.Authenticated actor) throws IOException {
-        String principal = actor.endClientPrincipalId();
         try {
-            if (path.equals(PATH) && exchange.getRequestMethod().equals("GET")) {
-                return discovery(exchange.getRequestURI().getRawQuery(), trace, principal);
-            }
-            if (path.equals(PATH) && exchange.getRequestMethod().equals("POST")) {
-                return submit(exchange, trace, actor);
-            }
-            if (path.equals(PATH + "/intake") && exchange.getRequestMethod().equals("GET")) {
-                return intake(exchange.getRequestURI().getRawQuery(), trace, principal, false);
-            }
-            if (path.equals(PATH + "/pending") && exchange.getRequestMethod().equals("GET")) {
-                return intake(exchange.getRequestURI().getRawQuery(), trace, principal, true);
-            }
-            if (path.equals(PATH + "/mine") && exchange.getRequestMethod().equals("GET")) {
-                return ownedRequests(exchange.getRequestURI().getRawQuery(), trace, principal);
-            }
-            if (path.startsWith(PATH + "/") && path.endsWith("/key-loss")
-                    && exchange.getRequestMethod().equals("POST") && exchange.getRequestURI().getRawQuery() == null) {
-                String id = path.substring(PATH.length() + 1, path.length() - "/key-loss".length());
-                return keyLoss(exchange, trace, principal, id);
-            }
-            if (path.startsWith(PATH + "/") && exchange.getRequestMethod().equals("GET")
-                    && exchange.getRequestURI().getRawQuery() == null) {
-                String id = path.substring(PATH.length() + 1);
-                var result = realm.generatedCsrSubmissions().findOwnedByRequestId(principal, id);
-                if (result.isPresent()) { return status(trace, principal, id, result.orElseThrow()); }
-            }
-            return failure(404, trace, "GENERATED_CSR_NOT_FOUND");
+            return dispatch(exchange, path, trace, actor);
         } catch (GeneratedCsrSubmissions.Capacity full) {
             return failure(429, trace, "GENERATED_CSR_CAPACITY");
         } catch (SecurityException unavailable) {
@@ -141,21 +125,64 @@ final class GeneratedCsrRoute {
         }
     }
 
+    private HttpResponses.Response dispatch(HttpsExchange exchange, String path, String trace,
+            PkiServerAuthenticationResult.Authenticated actor)
+            throws IOException, GeneralSecurityException, CertificationRequestException {
+        String principal = actor.endClientPrincipalId();
+        String method = exchange.getRequestMethod();
+        if (GET.equals(method)) {
+            return get(exchange, path, trace, principal);
+        }
+        if (POST.equals(method)) {
+            if (PATH.equals(path)) {
+                return submit(exchange, trace, actor);
+            }
+            if (path.startsWith(PATH + "/") && path.endsWith("/key-loss")
+                    && exchange.getRequestURI().getRawQuery() == null) {
+                String id = path.substring(PATH.length() + 1, path.length() - "/key-loss".length());
+                return keyLoss(exchange, trace, principal, id);
+            }
+        }
+        return failure(404, trace, "GENERATED_CSR_NOT_FOUND");
+    }
+
+    private HttpResponses.Response get(HttpsExchange exchange, String path, String trace, String principal) {
+        String query = exchange.getRequestURI().getRawQuery();
+        return switch (path) {
+            case PATH -> discovery(query, trace, principal);
+            case PATH + "/intake" -> intake(query, trace, principal, false);
+            case PATH + "/pending" -> intake(query, trace, principal, true);
+            case PATH + "/mine" -> ownedRequests(query, trace, principal);
+            default -> requestStatus(path, trace, principal, query);
+        };
+    }
+
+    private HttpResponses.Response requestStatus(String path, String trace, String principal, String query) {
+        if (path.startsWith(PATH + "/") && query == null) {
+            String id = path.substring(PATH.length() + 1);
+            Optional<GeneratedCsrSubmissions.Submission> result = realm.generatedCsrSubmissions().findOwnedByRequestId(principal, id);
+            if (result.isPresent()) {
+                return status(trace, principal, id, result.orElseThrow());
+            }
+        }
+        return failure(404, trace, "GENERATED_CSR_NOT_FOUND");
+    }
+
     private record ProfilePage(List<ActiveCertificateProfile> items, Optional<String> next) { }
 
     private HttpResponses.Response discovery(String query, String trace, String principal) {
         Map<String, String> selection = query == null ? Map.of() : query(query);
-        if (selection.keySet().equals(java.util.Set.of("authorityId", "profileId"))) {
-            var policy = requireTarget(principal, new PkiId(selection.get("authorityId")), selection.get("profileId"), trace);
+        if (selection.keySet().equals(java.util.Set.of(AUTHORITY_ID, PROFILE_ID))) {
+            GeneratedCsrPolicy.Resolved policy = requireTarget(principal, new PkiId(selection.get(AUTHORITY_ID)), selection.get(PROFILE_ID), trace);
             if (!supported(policy.certificateProfile())) {
                 return failure(422, trace, "GENERATED_CSR_POLICY_UNAVAILABLE");
             }
             return HttpResponses.success(trace, OPERATION, GeneratedCsrOptions.selection(policy, realm.session().algorithmBindings()));
         }
-        if (selection.keySet().equals(java.util.Set.of("authorityId", "afterProfileId"))) {
-            var authority = realm.session().repository().authority(new PkiId(selection.get("authorityId")))
+        if (selection.keySet().equals(java.util.Set.of(AUTHORITY_ID, "afterProfileId"))) {
+            CaRecord authority = realm.session().repository().authority(new PkiId(selection.get(AUTHORITY_ID)))
                     .filter(value -> value.state() == CaState.ACTIVE).orElseThrow(SecurityException::new);
-            var row = authorityRow(authority, principal, trace, Optional.of(selection.get("afterProfileId")));
+            Optional<PkiOperationValue.ObjectValue> row = authorityRow(authority, principal, trace, Optional.of(selection.get("afterProfileId")));
             return HttpResponses.success(trace, OPERATION, object(Map.of("authorities", list(row.stream().toList()))));
         }
         if (!selection.isEmpty() && !selection.keySet().equals(java.util.Set.of("afterAuthorityId"))) {
@@ -184,28 +211,34 @@ final class GeneratedCsrRoute {
 
     private Optional<PkiOperationValue.ObjectValue> authorityRow(CaRecord authority, String principal, String trace,
             ProfilePage page) {
+        ProfilePage currentPage = page;
+        List<PkiOperationValue.ObjectValue> available = new ArrayList<>();
         while (true) {
-            List<PkiOperationValue.ObjectValue> available = new ArrayList<>();
-            for (ActiveCertificateProfile profile : page.items()) {
+            for (ActiveCertificateProfile profile : currentPage.items()) {
                 if (!supported(profile) || !allowed(principal, authority, profile.reference().profileId(), trace)) { continue; }
-                available.add(object(Map.of("profileId", text(profile.reference().profileId()),
+                available.add(object(Map.of(PROFILE_ID, text(profile.reference().profileId()),
                         "displayName", text(profile.definition().displayName()))));
             }
             if (!available.isEmpty()) {
-                Map<String, PkiOperationValue> row = new LinkedHashMap<>();
-                row.put("authorityId", text(authority.caId().value()));
-                row.put("displayName", text(authority.subjectRef().value()));
-                row.put("profiles", list(available));
-                page.next().ifPresent(after -> row.put("nextProfileId", text(after)));
-                return Optional.of(object(row));
+                return Optional.of(authorityResult(authority, currentPage, available));
             }
-            if (page.next().isEmpty()) { return Optional.empty(); }
-            page = profiles(page.next());
+            if (currentPage.next().isEmpty()) { return Optional.empty(); }
+            currentPage = profiles(currentPage.next());
         }
     }
 
+    private static PkiOperationValue.ObjectValue authorityResult(CaRecord authority, ProfilePage page,
+            List<PkiOperationValue.ObjectValue> available) {
+        Map<String, PkiOperationValue> row = new LinkedHashMap<>();
+        row.put(AUTHORITY_ID, text(authority.caId().value()));
+        row.put("displayName", text(authority.subjectRef().value()));
+        row.put("profiles", list(available));
+        page.next().ifPresent(after -> row.put("nextProfileId", text(after)));
+        return object(row);
+    }
+
     private ProfilePage profiles(Optional<String> after) {
-        var outcome = realm.session().operations().execute(
+        PkiOperationOutcome outcome = realm.session().operations().execute(
                 new PkiOperation.ListProfiles(CATALOG_LIMIT, after), CancellationSignal.NONE);
         if (!(outcome instanceof PkiOperationOutcome.Completed completed)
                 || !(completed.result().fields().get("profiles") instanceof PkiOperationValue.ListValue rows)) {
@@ -214,15 +247,15 @@ final class GeneratedCsrRoute {
         List<ActiveCertificateProfile> profiles = new ArrayList<>();
         for (PkiOperationValue row : rows.values()) {
             if (!(row instanceof PkiOperationValue.ObjectValue object)
-                    || !(object.fields().get("profileId") instanceof PkiOperationValue.Text id)
+                    || !(object.fields().get(PROFILE_ID) instanceof PkiOperationValue.Text id)
                     || !object.fields().containsKey("activeVersion")) { continue; }
-            var profile = realm.session().profiles().requireActiveProfile(id.value());
+            ActiveCertificateProfile profile = realm.session().profiles().requireActiveProfile(id.value());
             if (profile.definition().certificateType() == CertificateProfileKind.END_ENTITY
                     && "x509".equals(profile.definition().formatId().value())) {
                 profiles.add(profile);
             }
         }
-        var cursor = completed.result().fields().get("nextCursor");
+        PkiOperationValue cursor = completed.result().fields().get("nextCursor");
         return new ProfilePage(List.copyOf(profiles), cursor instanceof PkiOperationValue.Text value
                 ? Optional.of(value.value()) : Optional.empty());
     }
@@ -245,25 +278,25 @@ final class GeneratedCsrRoute {
 
     private HttpResponses.Response intake(String rawQuery, String trace, String principal, boolean pending) {
         Map<String, String> selection = rawQuery == null ? Map.of() : query(rawQuery);
-        if (selection.containsKey("authorityId") == pending
-                || !java.util.Set.of("authorityId", "after").containsAll(selection.keySet())) {
+        if (selection.containsKey(AUTHORITY_ID) == pending
+                || !java.util.Set.of(AUTHORITY_ID, "after").containsAll(selection.keySet())) {
             throw new IllegalArgumentException("Invalid generated CSR intake scope");
         }
-        var authority = Optional.ofNullable(selection.get("authorityId")).map(PkiId::new);
-        var submissions = realm.generatedCsrSubmissions();
-        var page = submissions.listForReview(
+        Optional<PkiId> authority = Optional.ofNullable(selection.get(AUTHORITY_ID)).map(PkiId::new);
+        GeneratedCsrSubmissions submissions = realm.generatedCsrSubmissions();
+        GeneratedCsrSubmissions.Page page = submissions.listForReview(
                 Optional.ofNullable(selection.get("after")), CATALOG_LIMIT, submission -> {
-                    var binding = submission.binding();
-                    var authorityId = binding.target().authorityId();
+                    GeneratedCsrPolicy.Binding binding = submission.binding();
+                    PkiId authorityId = binding.target().authorityId();
                     if (authority.filter(selected -> !selected.equals(authorityId)).isPresent()) { return false; }
-                    var scope = new Permission.Scope(configuration.realm().realmId(), Optional.of(authorityId),
+                    Permission.Scope scope = new Permission.Scope(configuration.realm().realmId(), Optional.of(authorityId),
                             Optional.of(binding.issuerId()), Optional.of(binding.profile().profileId()));
-                    var resource = new Permission.Resource(Permission.ResourceType.REQUEST, scope,
+                    Permission.Resource resource = new Permission.Resource(Permission.ResourceType.REQUEST, scope,
                             Optional.of(new PkiId(submission.id())), Optional.empty());
                     if (!realm.gateway().authorizeControl(principal, Permission.Action.REQUEST_READ_ANY, resource,
                             Permission.Context.empty(), trace).allowed()) { return false; }
                     if (!pending) { return true; }
-                    var certificate = new Permission.Resource(Permission.ResourceType.CERTIFICATE, scope,
+                    Permission.Resource certificate = new Permission.Resource(Permission.ResourceType.CERTIFICATE, scope,
                             Optional.empty(), Optional.empty());
                     return realm.gateway().authorizeControl(principal, Permission.Action.CERTIFICATE_ISSUE, certificate,
                             Permission.Context.empty(), trace).allowed()
@@ -282,21 +315,21 @@ final class GeneratedCsrRoute {
         if (!java.util.Set.of("after").containsAll(selection.keySet())) {
             throw new IllegalArgumentException("Invalid generated CSR history query");
         }
-        var page = realm.generatedCsrSubmissions().listOwned(principal, Optional.ofNullable(selection.get("after")), CATALOG_LIMIT);
+        GeneratedCsrSubmissions.OwnedPage page = realm.generatedCsrSubmissions().listOwned(principal, Optional.ofNullable(selection.get("after")), CATALOG_LIMIT);
         Map<String, PkiOperationValue> result = new LinkedHashMap<>();
         result.put("requests", list(page.items().stream().map(item -> object(Map.of(
-                "requestId", text(item.requestId()), "profileId", text(item.submission().binding().profile().profileId()),
+                "requestId", text(item.requestId()), PROFILE_ID, text(item.submission().binding().profile().profileId()),
                 "createdAt", text(item.submission().createdAt().toString())))).toList()));
         page.next().ifPresent(after -> result.put("next", text(after)));
         return HttpResponses.success(trace, OPERATION, object(result));
     }
 
     private PkiOperationValue.ObjectValue intakeRow(GeneratedCsrSubmissions.Submission submission) {
-        var submissions = realm.generatedCsrSubmissions();
+        GeneratedCsrSubmissions submissions = realm.generatedCsrSubmissions();
         Map<String, PkiOperationValue> row = new LinkedHashMap<>();
         row.put("submissionId", text(submission.id()));
-        row.put("authorityId", text(submission.binding().target().authorityId().value()));
-        row.put("profileId", text(submission.binding().profile().profileId()));
+        row.put(AUTHORITY_ID, text(submission.binding().target().authorityId().value()));
+        row.put(PROFILE_ID, text(submission.binding().profile().profileId()));
         row.put("createdAt", text(submission.createdAt().toString()));
         row.put("lossReported", new PkiOperationValue.BooleanValue(submissions.lossReportedForAuthorizedReview(submission)));
         submissions.findIssuedForAuthorizedReview(submission).ifPresent(id -> row.put("credentialId", text(id.value())));
@@ -304,10 +337,10 @@ final class GeneratedCsrRoute {
     }
 
     private boolean supported(ActiveCertificateProfile profile) {
-        var mode = profile.definition().hybridMode();
-        if (mode instanceof zeroecho.pki.api.hybrid.HybridCertificateMode.AltSignature hybrid
+        HybridCertificateMode mode = profile.definition().hybridMode();
+        if (mode instanceof HybridCertificateMode.AltSignature hybrid
                 && (configuration.listener().hybridSdk().isEmpty()
-                    || hybrid.subjectKeySource() != zeroecho.pki.api.hybrid.HybridCertificateMode.AlternativeSubjectKeySource.REQUEST)) {
+                    || hybrid.subjectKeySource() != HybridCertificateMode.AlternativeSubjectKeySource.REQUEST)) {
             return false;
         }
         return GeneratedCsrOptions.roles(profile.definition(), realm.session().algorithmBindings()).stream()
@@ -323,10 +356,10 @@ final class GeneratedCsrRoute {
         if (!object(Map.of("version", GeneratedCsrOptions.integer(1))).equals(StrictJson.parse(body, 64))) {
             return failure(400, trace, "GENERATED_CSR_INVALID");
         }
-        var submissions = realm.generatedCsrSubmissions();
-        var owned = submissions.findOwnedByRequestId(principal, requestId);
+        GeneratedCsrSubmissions submissions = realm.generatedCsrSubmissions();
+        Optional<GeneratedCsrSubmissions.Submission> owned = submissions.findOwnedByRequestId(principal, requestId);
         if (owned.isEmpty()) { return failure(404, trace, "GENERATED_CSR_NOT_FOUND"); }
-        var outcome = submissions.blockOwned(principal, owned.orElseThrow().id());
+        GeneratedCsrSubmissions.BlockResult outcome = submissions.blockOwned(principal, owned.orElseThrow().id());
         return HttpResponses.success(trace, OPERATION, object(Map.of("outcome", text(outcome.name()))));
     }
 
@@ -342,7 +375,7 @@ final class GeneratedCsrRoute {
         try {
             int maximum = Math.min(MAXIMUM_BODY_BYTES, configuration.listener().maximumBodyBytes());
             body = exchange.getRequestBody().readNBytes(maximum + 1);
-            try (var submission = GeneratedCsrHttpCodec.decode(body, maximum)) {
+            try (GeneratedCsrHttpCodec.Submission submission = GeneratedCsrHttpCodec.decode(body, maximum)) {
                 return generate(actor, trace, submission);
             }
         } finally {
@@ -355,7 +388,7 @@ final class GeneratedCsrRoute {
             GeneratedCsrHttpCodec.Submission command)
             throws GeneralSecurityException, CertificationRequestException, IOException {
         String principal = actor.endClientPrincipalId();
-        var policy = requireTarget(principal, command.authorityId(), command.profileId(), trace);
+        GeneratedCsrPolicy.Resolved policy = requireTarget(principal, command.authorityId(), command.profileId(), trace);
         if (!GeneratedCsrOptions.commitment(policy.binding()).equals(command.policyCommitment())) {
             return failure(409, trace, "GENERATED_CSR_POLICY_CHANGED");
         }
@@ -375,16 +408,16 @@ final class GeneratedCsrRoute {
         if (submissions.hasAttempt(principal, command.requestId())) {
             return failure(409, trace, "GENERATED_CSR_ALREADY_ATTEMPTED");
         }
-        var reservation = submissions.reserve(principal, command.requestId(), policy.binding());
+        GeneratedCsrSubmissions.Reservation reservation = submissions.reserve(principal, command.requestId(), policy.binding());
         Map<String, ApplicantKeyGeneration.KeyHandle> keys = new LinkedHashMap<>();
         boolean accepted = false;
         try {
-            for (var selection : command.keys()) {
+            for (GeneratedCsrHttpCodec.Key selection : command.keys()) {
                 keys.put(selection.role(), ApplicantKeyGeneration.generate(selection.algorithm(), selection.parameters(),
                         selection.signature(), random));
             }
-            var primary = keys.get("primary");
-            var alternative = Optional.ofNullable(keys.get("alternative"));
+            ApplicantKeyGeneration.KeyHandle primary = keys.get("primary"); // NOPMD CloseResource - Borrowed from keys; the finally block closes every owned handle.
+            Optional<ApplicantKeyGeneration.KeyHandle> alternative = Optional.ofNullable(keys.get("alternative"));
             byte[] csr = ApplicantCertificationRequest.create(command.subject(), command.sans(), primary.publicKey(),
                     alternative.map(ApplicantKeyGeneration.KeyHandle::publicKey), primary.signer()).encoded();
             Optional<GeneratedCsrHybridProof.Evidence> proof = Optional.empty();
@@ -394,30 +427,23 @@ final class GeneratedCsrRoute {
                         configuration.realm().realmId(), origin, actor, csr, primary, alternative.orElseThrow(),
                         clock.instant(), random));
             } else {
-                var access = new zeroecho.pki.api.audit.AccessContext(
+                AccessContext access = new AccessContext(
                         new zeroecho.pki.api.audit.Principal("ADMIN_PRINCIPAL", principal),
                         new zeroecho.pki.api.audit.Purpose(OPERATION), Optional.empty(), Optional.empty());
-                var payload = new zeroecho.pki.api.request.X509EnrollmentPayload(
-                        zeroecho.pki.api.request.X509EnrollmentPayload.Kind.PKCS10, csr);
-                var request = new zeroecho.pki.api.issuance.EndEntityIssuanceRequest(command.authorityId(),
+                X509EnrollmentPayload payload = new X509EnrollmentPayload(
+                        X509EnrollmentPayload.Kind.PKCS10, csr);
+                EndEntityIssuanceRequest request = new EndEntityIssuanceRequest(command.authorityId(),
                         payload, command.profileId(), Optional.empty());
                 realm.session().semanticSigning().orElseThrow().validateEndEntity(access, request,
                         Optional.empty(), CancellationSignal.NONE);
             }
             List<PkiOperationValue.ObjectValue> exports = new ArrayList<>();
-            for (var selection : command.keys()) {
-                var key = keys.get(selection.role());
-                byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(key.publicKey().getEncoded());
-                String pem = key.export(command.passphrase(), random);
-                Map<String, PkiOperationValue> parameters = new java.util.TreeMap<>();
-                selection.parameters().forEach((name, value) -> parameters.put(name, parameter(value)));
-                exports.add(object(Map.of("role", text(selection.role()), "encryptedText", text(pem),
-                        "algorithm", text(selection.algorithm()), "signature", text(selection.signature()),
-                        "parameters", object(parameters), "publicKeySha256", text(HexFormat.of().formatHex(fingerprint)))));
+            for (GeneratedCsrHttpCodec.Key selection : command.keys()) {
+                exports.add(keyExport(selection, keys.get(selection.role()), command.passphrase()));
             }
             byte[] encoded = StrictJson.encode(object(Map.of("requestId", text(command.requestId()),
-                    "submissionId", text(reservation.id()), "authorityId", text(command.authorityId().value()),
-                    "profileId", text(command.profileId()), "policyCommitment", text(command.policyCommitment()),
+                    "submissionId", text(reservation.id()), AUTHORITY_ID, text(command.authorityId().value()),
+                    PROFILE_ID, text(command.profileId()), "policyCommitment", text(command.policyCommitment()),
                     "keyExports", list(exports))));
             HttpResponses.Response response = new HttpResponses.Response(201, encoded, true, Optional.empty(), Optional.empty());
             try {
@@ -434,6 +460,17 @@ final class GeneratedCsrRoute {
         }
     }
 
+    private PkiOperationValue.ObjectValue keyExport(GeneratedCsrHttpCodec.Key selection,
+            ApplicantKeyGeneration.KeyHandle key, char... passphrase) throws GeneralSecurityException {
+        byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(key.publicKey().getEncoded());
+        String pem = key.export(passphrase, random);
+        Map<String, PkiOperationValue> parameters = new java.util.TreeMap<>();
+        selection.parameters().forEach((name, value) -> parameters.put(name, parameter(value)));
+        return object(Map.of("role", text(selection.role()), "encryptedText", text(pem),
+                "algorithm", text(selection.algorithm()), "signature", text(selection.signature()),
+                "parameters", object(parameters), "publicKeySha256", text(HexFormat.of().formatHex(fingerprint))));
+    }
+
     private static PkiOperationValue parameter(Object value) {
         return switch (value) {
             case String choice -> text(choice);
@@ -448,8 +485,8 @@ final class GeneratedCsrRoute {
         Map<String, PkiOperationValue> result = new LinkedHashMap<>();
         result.put("requestId", text(requestId));
         result.put("submissionId", text(submission.id()));
-        result.put("authorityId", text(submission.binding().target().authorityId().value()));
-        result.put("profileId", text(submission.binding().profile().profileId()));
+        result.put(AUTHORITY_ID, text(submission.binding().target().authorityId().value()));
+        result.put(PROFILE_ID, text(submission.binding().profile().profileId()));
         result.put("issuerId", text(submission.binding().issuerId().value()));
         result.put("pathId", text(submission.binding().pathId().value()));
         result.put("state", text(realm.generatedCsrSubmissions().isBlockedOwned(principal, submission.id())
@@ -460,7 +497,7 @@ final class GeneratedCsrRoute {
                 .ifPresent(state -> result.put("signingState", text(state.name())));
         realm.administrativeRequests().generatedCsrReviewState(principal, submission.id())
                 .ifPresent(state -> result.put("issuanceRequestState", text(state.name())));
-        var issued = realm.generatedCsrSubmissions().findIssuedOwned(principal, submission.id());
+        Optional<PkiId> issued = realm.generatedCsrSubmissions().findIssuedOwned(principal, submission.id());
         issued.ifPresent(credential -> {
             result.put("state", text("ISSUED"));
             result.put("credentialId", text(credential.value()));
@@ -469,11 +506,11 @@ final class GeneratedCsrRoute {
     }
 
     private static Map<String, String> query(String raw) {
-        if (raw.length() > 1024) { throw new IllegalArgumentException("Invalid generated CSR selection"); }
+        if (raw.length() > MAXIMUM_QUERY_LENGTH) { throw new IllegalArgumentException("Invalid generated CSR selection"); }
         Map<String, String> result = new LinkedHashMap<>();
         for (String part : raw.split("&", -1)) {
             String[] pair = part.split("=", 2);
-            if (pair.length != 2 || !List.of("authorityId", "profileId", "afterAuthorityId", "afterProfileId", "after").contains(pair[0])) {
+            if (pair.length != 2 || !List.of(AUTHORITY_ID, PROFILE_ID, "afterAuthorityId", "afterProfileId", "after").contains(pair[0])) {
                 throw new IllegalArgumentException("Invalid generated CSR selection");
             }
             String value = URLDecoder.decode(pair[1], StandardCharsets.UTF_8);

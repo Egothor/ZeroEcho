@@ -46,7 +46,10 @@ import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.Element;
 import zeroecho.ext.integrations.stegano.ImageCarrierAnalysis.ElementKind;
 
 /** Checks PNG framing, core and selected ancillary rules without decoding pixel samples. */
-final class PngCarrierInspection {
+final class PngCarrierInspection { // NOPMD - The PNG chunk grammar and row geometry require ordered checks for framing and malformed input.
+    private static final int MAX_FILTER_TYPE = 4;
+    private static final int HEADER_BYTES = 13;
+    private static final String PALETTE = "PLTE";
     private static final int SIGNATURE_BYTES = 8;
     private static final int CHUNK_OVERHEAD = 12;
     private static final Set<String> PRE_PALETTE = Set.of("cHRM", "gAMA", "iCCP", "sBIT", "sRGB",
@@ -73,13 +76,14 @@ final class PngCarrierInspection {
         this.fields = ByteBuffer.wrap(result.bytes);
     }
 
-    static void inspect(CarrierStructure result) throws IOException {
+    /* package */ static void inspect(CarrierStructure result) throws IOException {
         new PngCarrierInspection(result).inspect();
     }
 
-    private void inspect() throws IOException {
+    private void inspect() throws IOException { // NOPMD - The PNG chunk grammar and row geometry require ordered checks for framing and malformed input.
         CRC32 crc = new CRC32();
-        for (int offset = SIGNATURE_BYTES; offset < result.bytes.length;) {
+        int offset = SIGNATURE_BYTES;
+        while (offset < result.bytes.length) {
             int remaining = result.bytes.length - offset;
             if (remaining < CHUNK_OVERHEAD) {
                 result.invalidate(Code.INVALID_LENGTH, offset);
@@ -91,7 +95,7 @@ final class PngCarrierInspection {
                 return;
             }
             int name = offset + Integer.BYTES;
-            String type = new String(result.bytes, name, 4, StandardCharsets.ISO_8859_1);
+            String type = new String(result.bytes, name, 4, StandardCharsets.ISO_8859_1); // NOPMD - Each chunk has a distinct four-byte type.
             if (!validName(name)) {
                 result.invalidate(Code.INVALID_IDENTIFIER, offset);
                 return;
@@ -118,9 +122,9 @@ final class PngCarrierInspection {
                         result.invalidate(Code.INVALID_ORDER, offset);
                     }
                 }
-                case "PLTE" -> palette(offset, length);
+                case PALETTE -> palette(offset, length);
                 case "IDAT" -> {
-                    if (afterData || (!hasData && color == 3 && !seen.contains("PLTE"))) {
+                    if (afterData || (!hasData && color == 3 && !seen.contains(PALETTE))) {
                         result.invalidate(Code.INVALID_ORDER, offset);
                     }
                     hasData = true;
@@ -158,8 +162,8 @@ final class PngCarrierInspection {
         return true;
     }
 
-    private void header(int offset, int length) {
-        if (length != 13) {
+    private void header(int offset, int length) { // NOPMD - The PNG chunk grammar and row geometry require ordered checks for framing and malformed input.
+        if (length != HEADER_BYTES) {
             result.invalidate(Code.INVALID_LENGTH, offset);
             return;
         }
@@ -193,14 +197,18 @@ final class PngCarrierInspection {
         }
         if (color != 0 && color != 2) {
             unsupportedProfile(offset, "The PNG uses " + colorDescription(color) + ".");
-        } else if (depth != 8) {
+            return;
+        }
+        if (depth != Byte.SIZE) {
             unsupportedProfile(offset, "The PNG has " + depth + "-bit samples. 8-bit samples are required.");
-        } else if (interlace != 0) {
+            return;
+        }
+        if (interlace != 0) {
             unsupportedProfile(offset, "The PNG is Adam7-interlaced. A noninterlaced PNG is required.");
         }
     }
 
-    static String colorDescription(int color) {
+    /* package */ static String colorDescription(int color) {
         return switch (color) {
             case 0 -> "grayscale samples";
             case 2 -> "RGB samples";
@@ -218,7 +226,7 @@ final class PngCarrierInspection {
     }
 
     private void palette(int offset, int length) {
-        if (!seen.add("PLTE") || hasData || seen.contains("bKGD") || seen.contains("tRNS")) {
+        if (!seen.add(PALETTE) || hasData || seen.contains("bKGD") || seen.contains("tRNS")) {
             result.invalidate(Code.INVALID_ORDER, offset);
         }
         if (color == 0 || color == 4 || length == 0 || length > 768 || length % 3 != 0
@@ -228,7 +236,7 @@ final class PngCarrierInspection {
         paletteEntries = length / 3;
     }
 
-    private void ancillary(String type, int offset, int length, boolean ancillary) {
+    private void ancillary(String type, int offset, int length, boolean ancillary) { // NOPMD - The PNG chunk grammar and row geometry require ordered checks for framing and malformed input.
         if (!ancillary) {
             if (result.pngProfileIssue == null) {
                 result.pngProfileIssue = "The PNG contains an unsupported critical chunk.";
@@ -241,10 +249,10 @@ final class PngCarrierInspection {
         if ((prePalette || preData || "tIME".equals(type)) && !seen.add(type)) {
             result.invalidate(Code.INVALID_ORDER, offset);
         }
-        if ((prePalette && (seen.contains("PLTE") || hasData))
+        if ((prePalette && (seen.contains(PALETTE) || hasData))
                 || ((preData || "sPLT".equals(type)) && hasData)
-                || ("hIST".equals(type) && !seen.contains("PLTE"))
-                || (color == 3 && ("bKGD".equals(type) || "tRNS".equals(type)) && !seen.contains("PLTE"))) {
+                || ("hIST".equals(type) && !seen.contains(PALETTE))
+                || (color == 3 && ("bKGD".equals(type) || "tRNS".equals(type)) && !seen.contains(PALETTE))) {
             result.invalidate(Code.INVALID_ORDER, offset);
         }
         boolean wrongSize = switch (type) {
@@ -282,13 +290,12 @@ final class PngCarrierInspection {
         }
     }
 
-    private void validateRaster() {
-        Inflater inflater = new Inflater();
+    private void validateRaster() { // NOPMD - The PNG chunk grammar and row geometry require ordered checks for framing and malformed input.
         byte[] output = new byte[8192];
         Scanlines lines = new Scanlines(result.width, result.height, result.bits * result.components, interlace);
         int offset = 0;
         int unused = -1;
-        try {
+        try (Inflater inflater = new Inflater()) {
             for (Element element : result.elements) {
                 if (!"IDAT".equals(element.identifier()) || element.dataBytes() == 0) {
                     continue;
@@ -318,13 +325,13 @@ final class PngCarrierInspection {
             }
             if (!inflater.finished() || !lines.done()) {
                 result.invalidate(Code.INVALID_IMAGE_DATA, offset);
-            } else if (unused >= 0) {
+                return;
+            }
+            if (unused >= 0) {
                 result.note(Code.UNUSED_IDAT_BYTES, unused);
             }
         } catch (DataFormatException failure) {
             result.invalidate(Code.INVALID_IMAGE_DATA, offset);
-        } finally {
-            inflater.end();
         }
     }
 
@@ -339,7 +346,7 @@ final class PngCarrierInspection {
         private int dataBytes;
         private int remaining;
 
-        Scanlines(int width, int height, int bitsPerPixel, int interlace) {
+        /* package */ Scanlines(int width, int height, int bitsPerPixel, int interlace) {
             this.width = width;
             this.height = height;
             this.bitsPerPixel = bitsPerPixel;
@@ -347,14 +354,14 @@ final class PngCarrierInspection {
             nextPass();
         }
 
-        boolean accept(byte[] output, int length) {
+        /* package */ boolean accept(byte[] output, int length) {
             int offset = 0;
             while (offset < length) {
                 if (remaining == 0) {
                     if (rows == 0 && !nextPass()) {
                         return false;
                     }
-                    if (Byte.toUnsignedInt(output[offset++]) > 4) {
+                    if (Byte.toUnsignedInt(output[offset++]) > MAX_FILTER_TYPE) {
                         return false;
                     }
                     remaining = dataBytes;
@@ -367,7 +374,7 @@ final class PngCarrierInspection {
             return true;
         }
 
-        boolean done() {
+        /* package */ boolean done() {
             return remaining == 0 && rows == 0 && !nextPass();
         }
 

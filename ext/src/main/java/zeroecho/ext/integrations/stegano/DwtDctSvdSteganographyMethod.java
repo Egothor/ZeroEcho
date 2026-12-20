@@ -67,7 +67,9 @@ public final class DwtDctSvdSteganographyMethod implements SteganographyMethod {
             "Embeds a fixed-size opaque payload in image luminance with repeated block votes and error correction.");
 
     /** Creates a stateless DWT-DCT-SVD method. */
-    public DwtDctSvdSteganographyMethod() {}
+    public DwtDctSvdSteganographyMethod() {
+        // Stateless service provider.
+    }
 
     /**
      * Embeds 16 or 32 opaque bytes and verifies the returned PNG.

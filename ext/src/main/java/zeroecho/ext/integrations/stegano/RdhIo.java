@@ -57,7 +57,7 @@ final class RdhIo {
      * @return all accepted input bytes
      * @throws IOException if reading fails, stalls, or exceeds the limit
      */
-    static byte[] readBounded(InputStream input, int maximum, String excessMessage) throws IOException {
+    /* package */ static byte[] readBounded(InputStream input, int maximum, String excessMessage) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(Math.min(BUFFER_BYTES, maximum));
         readBounded(input, maximum, excessMessage, bytes);
         return bytes.toByteArray();
@@ -73,7 +73,7 @@ final class RdhIo {
      * @param output the destination stream, which remains open
      * @throws IOException if reading fails, stalls, or exceeds the limit
      */
-    static void readBounded(InputStream input, int maximum, String excessMessage, OutputStream output)
+    /* package */ static void readBounded(InputStream input, int maximum, String excessMessage, OutputStream output)
             throws IOException {
         byte[] buffer = new byte[Math.min(BUFFER_BYTES, maximum)];
         int total = 0;
@@ -101,7 +101,7 @@ final class RdhIo {
      * @return the complete zlib stream
      * @throws IOException if compression fails
      */
-    static byte[] deflate(byte[] raw) throws IOException {
+    /* package */ static byte[] deflate(byte[] raw) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DeflaterOutputStream compressed = new DeflaterOutputStream(bytes)) {
             compressed.write(raw);
@@ -118,10 +118,9 @@ final class RdhIo {
      * @return exactly the declared auxiliary bytes
      * @throws IOException if the stream is malformed or its length does not match
      */
-    static byte[] inflateExact(byte[] compressed, int length) throws IOException {
+    /* package */ static byte[] inflateExact(byte[] compressed, int length) throws IOException {
         byte[] raw = new byte[length];
-        Inflater inflater = new Inflater();
-        try {
+        try (Inflater inflater = new Inflater()) {
             inflater.setInput(compressed);
             int written = 0;
             while (written < raw.length && !inflater.finished()) {
@@ -139,8 +138,6 @@ final class RdhIo {
             return raw;
         } catch (DataFormatException exception) {
             throw new IOException("Invalid RDH auxiliary zlib stream", exception);
-        } finally {
-            inflater.end();
         }
     }
 }
