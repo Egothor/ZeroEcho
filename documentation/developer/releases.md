@@ -65,23 +65,28 @@ targets (`linux/amd64`) and publishes them to:
 - `ghcr.io/egothor/zeroecho-pki-server`
 - `ghcr.io/egothor/zeroecho-pki-nginx`
 
-Initially, run the workflow manually from GitHub Actions, or from the repository
-with an authenticated GitHub CLI:
+Initially, run the workflow manually from the repository's **Actions → Publish
+container images → Run workflow** screen. Select the source branch or tag and
+enter `x.y.z` in the optional `version` field to publish that version of both
+images. Leave the field empty to generate a unique development-build tag.
+The authenticated GitHub CLI accepts the same input:
 
 ```sh
-gh workflow run container-images.yml --ref main
+gh workflow run container-images.yml --ref main -f version=1.2.3
 gh run list --workflow container-images.yml
 ```
 
 After selecting the run, use `gh run watch RUN_ID --exit-status` and inspect its
-summary for both image tags and digests. Manual runs publish unique tags of the
-form `manual-<commit>-<run-id>-<attempt>` and leave numeric release tags untouched.
+summary for both image tags, digests and the source revision. Manual runs without
+a version publish unique tags of the form `manual-<commit>-<run-id>-<attempt>`.
+Manual runs with a version use that exact numeric image tag and Java build version.
 Both images must be built successfully before publication begins. If publication
 fails partway through, confirm both package versions before advertising the pair;
-a new manual run uses a new tag. For a numeric release, a retry of the container
+an unversioned manual retry uses a new tag. For every numeric version, a retry of the container
 job retains any already published image whose OCI revision and version match the
-release. A conflicting existing tag or an unclassified registry failure stops
-publication; the workflow never deliberately overwrites that tag.
+publication. A conflicting existing tag or an unclassified registry failure stops
+publication. A later automatic release of a manually published numeric version
+must reference the same source commit to reuse the existing images.
 
 The job grants `packages: write` and uses the ephemeral `GITHUB_TOKEN` for registry
 login. It attaches OCI title, description, source repository, exact-commit

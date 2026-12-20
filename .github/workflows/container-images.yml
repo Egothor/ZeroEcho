@@ -34,6 +34,11 @@ name: Publish container images
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Product version x.y.z (leave empty for a unique manual build tag)'
+        required: false
+        type: string
   workflow_call:
 
 permissions:
@@ -41,7 +46,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: container-images-${{ github.ref }}
+  group: container-images-${{ inputs.version && format('refs/tags/release@{0}', inputs.version) || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -57,20 +62,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          # Manual builds are uniquely tagged, even when dispatched on a release tag.
+          versioned=true
           if [[ "$EVENT_NAME" == push ]]; then
             test "$REF_TYPE" = tag
             tag=$(python3 tools/prepare_central_bundle.py --tag "$REF_NAME")
             version="$tag"
+          elif [[ -n "$REQUESTED_VERSION" ]]; then
+            tag=$(python3 tools/prepare_central_bundle.py --tag "release@$REQUESTED_VERSION")
+            version="$tag"
           else
             tag="manual-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
             version="0.0.0-$tag"
+            versioned=false
           fi
           prefix="ghcr.io/${REPOSITORY,,}"
           echo "server=$prefix-pki-server:$tag" >> "$GITHUB_OUTPUT"
           echo "nginx=$prefix-pki-nginx:$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "versioned=$versioned" >> "$GITHUB_OUTPUT"
           echo "Source revision: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Validate distribution configuration and publishing contracts
         run: |
@@ -111,13 +122,13 @@ jobs:
           SERVER_IMAGE: ${{ steps.images.outputs.server }}
           NGINX_IMAGE: ${{ steps.images.outputs.nginx }}
           VERSION: ${{ steps.images.outputs.version }}
-          EVENT_NAME: ${{ github.event_name }}
+          VERSIONED: ${{ steps.images.outputs.versioned }}
         run: |
           pending=()
           # Check both release tags before pushing. Resume a partial publication
           # only when the retained image records this exact release and revision.
           for image in "$SERVER_IMAGE" "$NGINX_IMAGE"; do
-            if [[ "$EVENT_NAME" != push ]]; then
+            if [[ "$VERSIONED" == false ]]; then
               pending+=("$image")
             elif output=$(docker pull "$image" 2>&1); then
               revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")

@@ -104,6 +104,7 @@ class ContainerImageWorkflowTest(unittest.TestCase):
                                 GITHUB_RUN_ID="44", GITHUB_RUN_ATTEMPT="2", REPOSITORY="Egothor/ZeroEcho",
                                 REF_NAME="release@1.2.3", REF_TYPE="tag", EVENT_NAME="push",
                                 SERVER_IMAGE=SERVER, NGINX_IMAGE=EDGE, VERSION="1.2.3",
+                                REQUESTED_VERSION="", VERSIONED="true",
                                 SERVER_MODE="absent", EDGE_MODE="absent")
 
     def run_step(self, name, **overrides):
@@ -115,11 +116,38 @@ class ContainerImageWorkflowTest(unittest.TestCase):
         result = self.run_step("Select image names and version")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn(f"server={SERVER}", self.output.read_text())
+        self.assertIn("versioned=true", self.output.read_text())
         self.output.unlink()
         result = self.run_step("Select image names and version", EVENT_NAME="workflow_dispatch")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("zeroecho-pki-server:manual-aaaaaaaaaaaa-44-2", self.output.read_text())
         self.assertIn("version=0.0.0-manual-aaaaaaaaaaaa-44-2", self.output.read_text())
+        self.assertIn("versioned=false", self.output.read_text())
+
+    def test_manual_requested_version_selects_protected_numeric_tags(self):
+        result = self.run_step("Select image names and version", EVENT_NAME="workflow_dispatch",
+                               REF_NAME="main", REF_TYPE="branch", REQUESTED_VERSION="1.2.3")
+        self.assertEqual(0, result.returncode, result.stderr)
+        outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        self.assertEqual({"server": SERVER, "nginx": EDGE, "version": "1.2.3", "versioned": "true"}, outputs)
+        result = self.run_step("Publish both built images", EVENT_NAME="workflow_dispatch",
+                               VERSIONED=outputs["versioned"], SERVER_MODE="existing")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn(f"push {SERVER}", self.log.read_text())
+        self.assertIn(f"push {EDGE}", self.log.read_text())
+
+    def test_requested_version_does_not_override_automatic_release_tag(self):
+        result = self.run_step("Select image names and version", REQUESTED_VERSION="2.0.0")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(f"server={SERVER}", self.output.read_text())
+
+    def test_invalid_manual_version_is_rejected(self):
+        for version in ("1.2", "01.2.3", "release@1.2.3", "latest", "1.2.3-rc1", "1.2.3\nversioned=false"):
+            with self.subTest(version=version):
+                result = self.run_step("Select image names and version", EVENT_NAME="workflow_dispatch",
+                                       REQUESTED_VERSION=version)
+                self.assertNotEqual(0, result.returncode)
+                self.assertFalse(self.output.exists())
 
     def test_invalid_release_tag_is_rejected(self):
         result = self.run_step("Select image names and version", REF_NAME="release@bad")
@@ -127,7 +155,7 @@ class ContainerImageWorkflowTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_manual_publication_pushes_both_and_records_digests(self):
-        result = self.run_step("Publish both built images", EVENT_NAME="workflow_dispatch")
+        result = self.run_step("Publish both built images", EVENT_NAME="workflow_dispatch", VERSIONED="false")
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.log.read_text()
         self.assertIn(f"push {SERVER}", commands)

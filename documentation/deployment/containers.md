@@ -98,8 +98,9 @@ git clone --branch "release@$VERSION" https://github.com/Egothor/ZeroEcho.git
 cd ZeroEcho
 ```
 
-For a manual image tag, check out the full source commit identified in the
-workflow summary or image revision metadata. From that matching checkout:
+For a manually published image, including a numeric version published before its
+release tag exists, check out the full source commit identified in the workflow
+summary or image revision metadata. From that matching checkout:
 
 ```bash
 read -r -p 'Published image tag: ' TAG
